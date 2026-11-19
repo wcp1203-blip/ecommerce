@@ -13,8 +13,33 @@ ecommerce/
 ## 需要的工具
 
 - Node.js 20 以上（含 npm）
-- JDK 25（不必另外裝 Maven，用 `backend/mvnw`）
-- Docker Desktop（本機跑 PostgreSQL 用）
+- **JDK 25**（必須是 25，JDK 17 或 21 會 build 失敗；不必另外裝 Maven，用 `backend/mvnw`）
+- Docker Desktop（本機跑 PostgreSQL，以及後端測試用）
+
+### 安裝 JDK 25
+
+Mac（Homebrew）：
+
+```bash
+brew install openjdk@25
+```
+
+Homebrew 裝的 JDK 不會自動加進 PATH，要把這兩行加進 `~/.zshrc`，然後重開終端機：
+
+```bash
+export JAVA_HOME="/opt/homebrew/opt/openjdk@25/libexec/openjdk.jdk/Contents/Home"
+export PATH="$JAVA_HOME/bin:$PATH"
+```
+
+Windows：到 [Adoptium](https://adoptium.net/temurin/releases/?version=25) 下載 Temurin 25 安裝檔，安裝時勾選「Set JAVA_HOME variable」和「Add to PATH」。
+
+裝好後確認版本，第一行要是 `25`：
+
+```bash
+java -version
+```
+
+之前裝過 JDK 17 的人，記得把 `~/.zshrc` 或 Windows 環境變數裡的 `JAVA_HOME` 改成指向 25。
 
 ## 本機啟動
 
