@@ -7,13 +7,13 @@
 ```
 ecommerce/
 ├── frontend/   Next.js（App Router）+ TypeScript + Tailwind
-└── backend/    Spring Boot 4 + Java 17（Maven）
+└── backend/    Spring Boot 4 + Java 25（Maven）
 ```
 
 ## 需要的工具
 
 - Node.js 20 以上（含 npm）
-- JDK 17 以上（不必另外裝 Maven，用 `backend/mvnw`）
+- JDK 25（不必另外裝 Maven，用 `backend/mvnw`）
 - Docker Desktop（本機跑 PostgreSQL 用）
 
 ## 本機啟動
