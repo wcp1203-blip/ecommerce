@@ -1,0 +1,27 @@
+# 本機開發用的資料庫。啟動：docker compose up -d
+# 帳號密碼可在 .env 覆寫（參考 .env.example），沒有 .env 也能直接跑。
+name: ecommerce
+
+services:
+  postgres:
+    image: postgres:18-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-ecommerce}
+      POSTGRES_USER: ${POSTGRES_USER:-ecommerce}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-ecommerce}
+      TZ: Asia/Taipei
+    ports:
+      # 只綁 127.0.0.1，不對區網開放
+      - "127.0.0.1:${POSTGRES_PORT:-5432}:5432"
+    volumes:
+      # Postgres 18 起資料目錄改在 /var/lib/postgresql 底下
+      - postgres-data:/var/lib/postgresql
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+volumes:
+  postgres-data:

@@ -14,8 +14,19 @@ ecommerce/
 
 - Node.js 20 以上（含 npm）
 - JDK 17 以上（不必另外裝 Maven，用 `backend/mvnw`）
+- Docker Desktop（本機跑 PostgreSQL 用）
 
 ## 本機啟動
+
+資料庫（PostgreSQL 18，在 `localhost:5432`）：
+
+```bash
+docker compose up -d      # 啟動，資料存在 Docker volume，重開不會消失
+docker compose down       # 停止，資料保留
+docker compose down -v    # 停止並清空資料庫
+```
+
+預設帳號、密碼、資料庫名稱都是 `ecommerce`。要改的話執行 `cp .env.example .env` 後編輯 `.env`。本機已經有 Postgres 佔用 5432 時，在 `.env` 改 `POSTGRES_PORT`。
 
 前端（http://localhost:3000）：
 
