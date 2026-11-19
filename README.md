@@ -55,6 +55,18 @@ cd frontend && npm run lint && npm run build
 cd backend && ./mvnw verify
 ```
 
+後端的 `./mvnw verify` 會用 Testcontainers 自動起一個臨時的 Postgres 跑測試，所以 Docker Desktop 必須開著。
+
+## 資料庫 schema（Flyway）
+
+每個人在自己的電腦跑一份資料庫，大家透過 git 共用資料表結構：
+
+- 資料表只透過 `backend/src/main/resources/db/migration/` 裡的 SQL 檔修改，**不要進資料庫手動改表**。
+- 要加表或改欄位，就新增下一號檔案，例如 `V2__add_product_tags.sql`，跟著 PR 合併。
+- **已經合併到 `main` 的 migration 不要再修改**，不然其他人啟動時 Flyway 會報 checksum 錯誤。要修正就再寫一個新的 migration。
+- 後端啟動時 Flyway 會自動執行還沒跑過的 migration；Hibernate 設成 `validate`，只檢查不改表。
+- 本機資料亂掉想重來：`docker compose down -v && docker compose up -d`，再啟動後端即可。
+
 ## 開發流程
 
 - 任務都在 [Issues](https://github.com/wcp1203-blip/ecommerce/issues)，依週次分在各個 milestone。
