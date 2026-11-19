@@ -1,0 +1,15 @@
+# 各子專案的忽略規則在 frontend/.gitignore 與 backend/.gitignore
+
+# 環境變數與密鑰（綠界金鑰、資料庫密碼等絕對不要 commit）
+.env
+.env.*
+!.env.example
+
+# 作業系統
+.DS_Store
+Thumbs.db
+
+# 編輯器
+.idea/
+.vscode/
+*.swp
