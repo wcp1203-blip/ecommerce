@@ -7,15 +7,51 @@
 ```
 ecommerce/
 ├── frontend/   Next.js（App Router）+ TypeScript + Tailwind
-└── backend/    Spring Boot 4 + Java 17（Maven）
+└── backend/    Spring Boot 4 + Java 25（Maven）
 ```
 
 ## 需要的工具
 
 - Node.js 20 以上（含 npm）
-- JDK 17 以上（不必另外裝 Maven，用 `backend/mvnw`）
+- **JDK 25**（必須是 25，JDK 17 或 21 會 build 失敗；不必另外裝 Maven，用 `backend/mvnw`）
+- Docker Desktop（本機跑 PostgreSQL，以及後端測試用）
+
+### 安裝 JDK 25
+
+Mac（Homebrew）：
+
+```bash
+brew install openjdk@25
+```
+
+Homebrew 裝的 JDK 不會自動加進 PATH，要把這兩行加進 `~/.zshrc`，然後重開終端機：
+
+```bash
+export JAVA_HOME="/opt/homebrew/opt/openjdk@25/libexec/openjdk.jdk/Contents/Home"
+export PATH="$JAVA_HOME/bin:$PATH"
+```
+
+Windows：到 [Adoptium](https://adoptium.net/temurin/releases/?version=25) 下載 Temurin 25 安裝檔，安裝時勾選「Set JAVA_HOME variable」和「Add to PATH」。
+
+裝好後確認版本，第一行要是 `25`：
+
+```bash
+java -version
+```
+
+之前裝過 JDK 17 的人，記得把 `~/.zshrc` 或 Windows 環境變數裡的 `JAVA_HOME` 改成指向 25。
 
 ## 本機啟動
+
+資料庫（PostgreSQL 18，在 `localhost:5432`）：
+
+```bash
+docker compose up -d      # 啟動，資料存在 Docker volume，重開不會消失
+docker compose down       # 停止，資料保留
+docker compose down -v    # 停止並清空資料庫
+```
+
+預設帳號、密碼、資料庫名稱都是 `ecommerce`。要改的話執行 `cp .env.example .env` 後編輯 `.env`。本機已經有 Postgres 佔用 5432 時，在 `.env` 改 `POSTGRES_PORT`。
 
 前端（http://localhost:3000）：
 
@@ -43,6 +79,18 @@ cd frontend && npm run lint && npm run build
 ```bash
 cd backend && ./mvnw verify
 ```
+
+後端的 `./mvnw verify` 會用 Testcontainers 自動起一個臨時的 Postgres 跑測試，所以 Docker Desktop 必須開著。
+
+## 資料庫 schema（Flyway）
+
+每個人在自己的電腦跑一份資料庫，大家透過 git 共用資料表結構：
+
+- 資料表只透過 `backend/src/main/resources/db/migration/` 裡的 SQL 檔修改，**不要進資料庫手動改表**。
+- 要加表或改欄位，就新增下一號檔案，例如 `V2__add_product_tags.sql`，跟著 PR 合併。
+- **已經合併到 `main` 的 migration 不要再修改**，不然其他人啟動時 Flyway 會報 checksum 錯誤。要修正就再寫一個新的 migration。
+- 後端啟動時 Flyway 會自動執行還沒跑過的 migration；Hibernate 設成 `validate`，只檢查不改表。
+- 本機資料亂掉想重來：`docker compose down -v && docker compose up -d`，再啟動後端即可。
 
 ## 開發流程
 
