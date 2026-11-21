@@ -13,3 +13,6 @@ Thumbs.db
 .idea/
 .vscode/
 *.swp
+
+# API 文件預覽（cd api && npx @redocly/cli build-docs 產生）
+api/api-docs.html

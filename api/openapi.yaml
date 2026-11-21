@@ -1,0 +1,1517 @@
+openapi: 3.1.0
+info:
+  title: Ecommerce API
+  version: 0.1.0
+  license:
+    name: Proprietary
+    identifier: LicenseRef-Proprietary
+  description: |
+    前後端共用的 API 規格（spec-first）：**先改這份檔案、合併後再實作**。
+
+    ## 共通規則
+    - 金額一律是整數（新台幣元），和資料庫、綠界 `TotalAmount` 一致。
+    - 時間一律是 ISO 8601 含時區（`date-time`），後端以 UTC 輸出。
+    - 錯誤回應一律是 [RFC 9457 Problem Details](https://www.rfc-editor.org/rfc/rfc9457)
+      （`application/problem+json`，見 `Problem` schema）。前端判斷錯誤種類時看 `code`，不要看 `detail` 文字。
+    - 分頁參數用 `page`（從 0 開始）與 `size`，回應格式是 Spring Data 的 `PagedModel`（`content` + `page`）。
+
+    ## 登入與 CSRF
+    - 登入後 JWT 放在 httpOnly cookie `access_token`（#13），前端不會也不需要讀到它。
+      前端呼叫 API 時要帶 `credentials: "include"`。
+    - 會改資料的請求（POST / PUT / PATCH / DELETE）要帶 CSRF header：
+      從 cookie `XSRF-TOKEN` 讀值，放進 header `X-XSRF-TOKEN`（Spring Security `CookieCsrfTokenRepository`）。
+      綠界回呼（`ECPay callbacks` 標籤）不檢查 CSRF，改驗 `CheckMacValue`。
+    - `/admin/**` 需要 `ADMIN` 角色，否則回 403（#14）。
+
+    ## 綠界導頁
+    需要把瀏覽器送去綠界的地方（付款、選超商門市），後端回 `EcpayForm`：
+    前端用 `action` 與 `fields` 動態建一個 `<form method="post">` 並自動送出。
+    簽章（`CheckMacValue`）只在後端算，前端碰不到金鑰。
+servers:
+  - url: http://localhost:8080
+    description: 本機後端
+tags:
+  - name: Auth
+    description: 會員註冊、登入、登出（#13）
+  - name: Products
+    description: 前台商品列表、搜尋、詳細頁（#9）
+  - name: Cart
+    description: 購物車，需登入（#10）。未登入時前端先存 localStorage，登入後呼叫 `mergeCart` 合併。
+  - name: Checkout
+    description: 運送方式、超商門市選擇（#17、#24）
+  - name: Orders
+    description: 建立訂單、付款、會員查詢自己的訂單（#17、#21）
+  - name: Admin Products
+    description: 後台商品、規格、圖片管理（#11、#12）
+  - name: Admin Orders
+    description: 後台訂單查詢、出貨、改狀態（#27）
+  - name: ECPay callbacks
+    description: 綠界 server-to-server 回呼（#18、#19、#24）。**前端不會呼叫**，列在這裡是讓後端知道要開哪些路徑。
+security:
+  - cookieAuth: []
+
+paths:
+  # ───────────── Auth ─────────────
+  /auth/register:
+    post:
+      tags: [Auth]
+      operationId: register
+      summary: 註冊會員
+      description: 註冊成功後直接視為已登入（回應會帶 `Set-Cookie`）。
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/RegisterRequest' }
+      responses:
+        '201':
+          description: 註冊成功
+          headers:
+            Set-Cookie: { $ref: '#/components/headers/SetAccessTokenCookie' }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/User' }
+        '400': { $ref: '#/components/responses/ValidationError' }
+        '409':
+          description: Email 已被註冊（`code` = `EMAIL_TAKEN`）
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
+
+  /auth/login:
+    post:
+      tags: [Auth]
+      operationId: login
+      summary: 登入
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/LoginRequest' }
+      responses:
+        '200':
+          description: 登入成功
+          headers:
+            Set-Cookie: { $ref: '#/components/headers/SetAccessTokenCookie' }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/User' }
+        '400': { $ref: '#/components/responses/ValidationError' }
+        '401':
+          description: Email 或密碼錯誤（`code` = `INVALID_CREDENTIALS`）。不分辨是哪一個錯，避免被拿來探測帳號。
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
+
+  /auth/logout:
+    post:
+      tags: [Auth]
+      operationId: logout
+      summary: 登出
+      description: 清掉 `access_token` cookie。沒登入時呼叫也回 204。
+      security: []
+      responses:
+        '204':
+          description: 已登出
+        '403': { $ref: '#/components/responses/Forbidden' }
+
+  /me:
+    get:
+      tags: [Auth]
+      operationId: getMe
+      summary: 取得目前登入的會員
+      description: 前端用這支判斷是否已登入（401 = 未登入）。
+      responses:
+        '200':
+          description: 目前會員
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/User' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+
+  # ───────────── Products ─────────────
+  /products:
+    get:
+      tags: [Products]
+      operationId: listProducts
+      summary: 商品列表與搜尋
+      description: 只回 `ACTIVE` 商品。
+      security: []
+      parameters:
+        - name: q
+          in: query
+          description: 搜尋關鍵字（比對商品名稱與描述）
+          schema: { type: string, maxLength: 100 }
+        - name: sort
+          in: query
+          schema:
+            type: string
+            enum: [newest, price_asc, price_desc]
+            default: newest
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/Size'
+      responses:
+        '200':
+          description: 商品列表
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ProductSummaryPage' }
+        '400': { $ref: '#/components/responses/ValidationError' }
+
+  /products/{slug}:
+    get:
+      tags: [Products]
+      operationId: getProduct
+      summary: 商品詳細頁
+      description: 只回 `ACTIVE` 商品，`variants` 只含 `active = true` 的規格。
+      security: []
+      parameters:
+        - name: slug
+          in: path
+          required: true
+          schema: { $ref: '#/components/schemas/Slug' }
+      responses:
+        '200':
+          description: 商品詳細資料
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ProductDetail' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  # ───────────── Cart ─────────────
+  /cart:
+    get:
+      tags: [Cart]
+      operationId: getCart
+      summary: 取得購物車
+      description: 價格與庫存是即時查詢的，不是加入當下的值。
+      responses:
+        '200':
+          description: 購物車內容
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Cart' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+
+  /cart/items:
+    post:
+      tags: [Cart]
+      operationId: addCartItem
+      summary: 加入購物車
+      description: 購物車已有同一個規格時，數量**相加**。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/CartItemInput' }
+      responses:
+        '200':
+          description: 更新後的購物車
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Cart' }
+        '400': { $ref: '#/components/responses/ValidationError' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/OutOfStock' }
+
+  /cart/items/{variantId}:
+    parameters:
+      - $ref: '#/components/parameters/VariantId'
+    put:
+      tags: [Cart]
+      operationId: setCartItemQuantity
+      summary: 修改數量
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [quantity]
+              properties:
+                quantity: { $ref: '#/components/schemas/Quantity' }
+      responses:
+        '200':
+          description: 更新後的購物車
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Cart' }
+        '400': { $ref: '#/components/responses/ValidationError' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/OutOfStock' }
+    delete:
+      tags: [Cart]
+      operationId: removeCartItem
+      summary: 移除品項
+      description: 品項本來就不在購物車也回 200。
+      responses:
+        '200':
+          description: 更新後的購物車
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Cart' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+
+  /cart/merge:
+    post:
+      tags: [Cart]
+      operationId: mergeCart
+      summary: 登入後合併訪客購物車
+      description: |
+        把 localStorage 裡的訪客購物車合併進會員購物車，同規格數量相加。
+        超過庫存的品項會調降到庫存量；已下架或找不到的規格直接略過（不報錯）。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [items]
+              properties:
+                items:
+                  type: array
+                  maxItems: 50
+                  items: { $ref: '#/components/schemas/CartItemInput' }
+      responses:
+        '200':
+          description: 合併後的購物車
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Cart' }
+        '400': { $ref: '#/components/responses/ValidationError' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+
+  # ───────────── Checkout ─────────────
+  /shipping-methods:
+    get:
+      tags: [Checkout]
+      operationId: listShippingMethods
+      summary: 可用的運送方式與運費
+      description: 運費由後端設定決定，結帳頁顯示用。
+      security: []
+      responses:
+        '200':
+          description: 運送方式
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/ShippingOption' }
+
+  /logistics/cvs-map:
+    post:
+      tags: [Checkout]
+      operationId: createCvsMapForm
+      summary: 取得綠界超商電子地圖表單
+      description: |
+        前端送出回傳的表單 → 使用者在綠界地圖選門市 → 綠界 POST 到
+        `/ecpay/logistics/cvs-map-reply` → 後端 302 導回前端
+        `/checkout?storeId=…&storeName=…&storeAddress=…&method=…`。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [method]
+              properties:
+                method: { $ref: '#/components/schemas/CvsMethod' }
+      responses:
+        '200':
+          description: 要自動送出的表單
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/EcpayForm' }
+        '400': { $ref: '#/components/responses/ValidationError' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+
+  # ───────────── Orders ─────────────
+  /orders:
+    post:
+      tags: [Orders]
+      operationId: createOrder
+      summary: 從購物車建立訂單
+      description: |
+        用**目前購物車內容**與後端當下價格建立訂單（前端不傳價格），在同一個 DB transaction 內扣庫存（#20）。
+        成功後清空購物車，訂單狀態 `PENDING_PAYMENT`，並設定 `expiresAt`（逾時自動取消，#21）。
+        接著呼叫 `createPaymentForm` 導去綠界付款。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/CreateOrderRequest' }
+      responses:
+        '201':
+          description: 訂單已建立
+          headers:
+            Location:
+              description: 新訂單的網址，例如 `/orders/EC2611210001`
+              schema: { type: string }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Order' }
+        '400': { $ref: '#/components/responses/ValidationError' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '409':
+          description: |
+            無法建立訂單，看 `code`：
+            - `CART_EMPTY`：購物車是空的
+            - `OUT_OF_STOCK`：有品項庫存不足（`items` 列出哪些）
+            - `TOTAL_CHANGED`：價格或運費變了，和 `expectedTotal` 不符，請重新顯示結帳頁
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
+    get:
+      tags: [Orders]
+      operationId: listMyOrders
+      summary: 我的訂單
+      description: 新的在前。
+      parameters:
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/Size'
+      responses:
+        '200':
+          description: 訂單列表
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/OrderPage' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+
+  /orders/{orderNo}:
+    parameters:
+      - $ref: '#/components/parameters/OrderNo'
+    get:
+      tags: [Orders]
+      operationId: getMyOrder
+      summary: 訂單詳細
+      description: |
+        只能看自己的訂單，別人的訂單回 404（不回 403，避免洩漏訂單編號存在）。
+        付款結果頁（綠界 `ClientBackURL` 導回前端）用這支輪詢狀態，直到不是 `PENDING_PAYMENT`。
+      responses:
+        '200':
+          description: 訂單
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Order' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  /orders/{orderNo}/payment:
+    parameters:
+      - $ref: '#/components/parameters/OrderNo'
+    post:
+      tags: [Orders]
+      operationId: createPaymentForm
+      summary: 取得綠界付款表單
+      description: |
+        只有 `PENDING_PAYMENT` 且未逾時的訂單可以付款。
+        付款失敗或中途離開，可以再呼叫一次重新付款（每次產生新的 `payments` 紀錄與 `MerchantTradeNo`）。
+      responses:
+        '200':
+          description: 要自動送出的表單
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/EcpayForm' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/InvalidOrderState' }
+
+  /orders/{orderNo}/cancel:
+    parameters:
+      - $ref: '#/components/parameters/OrderNo'
+    post:
+      tags: [Orders]
+      operationId: cancelMyOrder
+      summary: 取消尚未付款的訂單
+      description: 只有 `PENDING_PAYMENT` 可以取消，取消後回補庫存。已付款要走退貨流程（#28）。
+      responses:
+        '200':
+          description: 取消後的訂單
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Order' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/InvalidOrderState' }
+
+  # ───────────── Admin: products ─────────────
+  /admin/products:
+    get:
+      tags: [Admin Products]
+      operationId: adminListProducts
+      summary: 商品列表（含草稿、封存）
+      parameters:
+        - name: q
+          in: query
+          description: 搜尋商品名稱或 SKU
+          schema: { type: string, maxLength: 100 }
+        - name: status
+          in: query
+          schema: { $ref: '#/components/schemas/ProductStatus' }
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/Size'
+      responses:
+        '200':
+          description: 商品列表
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AdminProductPage' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+    post:
+      tags: [Admin Products]
+      operationId: adminCreateProduct
+      summary: 新增商品
+      description: 新商品預設 `DRAFT`。規格與圖片建好後再改成 `ACTIVE` 上架。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/AdminProductCreate' }
+      responses:
+        '201':
+          description: 已建立
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AdminProduct' }
+        '400': { $ref: '#/components/responses/ValidationError' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '409': { $ref: '#/components/responses/Conflict' }
+
+  /admin/products/{productId}:
+    parameters:
+      - $ref: '#/components/parameters/ProductId'
+    get:
+      tags: [Admin Products]
+      operationId: adminGetProduct
+      summary: 商品詳細（含所有規格與圖片）
+      responses:
+        '200':
+          description: 商品
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AdminProduct' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+    patch:
+      tags: [Admin Products]
+      operationId: adminUpdateProduct
+      summary: 修改商品
+      description: |
+        只送要改的欄位。下架用 `status: ARCHIVED`，**沒有刪除商品的 API**（已售出的訂單還會參照它）。
+        改成 `ACTIVE` 時至少要有一個啟用中的規格，否則回 409（`code` = `NO_ACTIVE_VARIANT`）。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/AdminProductUpdate' }
+      responses:
+        '200':
+          description: 修改後的商品
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AdminProduct' }
+        '400': { $ref: '#/components/responses/ValidationError' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+
+  /admin/products/{productId}/variants:
+    parameters:
+      - $ref: '#/components/parameters/ProductId'
+    post:
+      tags: [Admin Products]
+      operationId: adminCreateVariant
+      summary: 新增規格
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/AdminVariantCreate' }
+      responses:
+        '201':
+          description: 已建立
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AdminVariant' }
+        '400': { $ref: '#/components/responses/ValidationError' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+
+  /admin/variants/{variantId}:
+    parameters:
+      - $ref: '#/components/parameters/VariantId'
+    patch:
+      tags: [Admin Products]
+      operationId: adminUpdateVariant
+      summary: 修改規格（價格、庫存、啟用）
+      description: |
+        只送要改的欄位，但**一定要帶 `version`**（樂觀鎖）。
+        `version` 和資料庫不符代表有人（或剛好有訂單）先改了，回 409（`code` = `VERSION_CONFLICT`），請重新讀取後再改。
+        停用規格用 `active: false`，沒有刪除規格的 API。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/AdminVariantUpdate' }
+      responses:
+        '200':
+          description: 修改後的規格
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AdminVariant' }
+        '400': { $ref: '#/components/responses/ValidationError' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+
+  /admin/uploads/presign:
+    post:
+      tags: [Admin Products]
+      operationId: adminPresignUpload
+      summary: 取得 Cloudflare R2 上傳網址（#12）
+      description: |
+        前端拿到 `uploadUrl` 後直接 `PUT` 檔案到 R2（`Content-Type` 要和請求時一致），
+        上傳成功再把 `publicUrl` 用 `adminAddProductImage` 存進商品。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [contentType, size]
+              properties:
+                contentType:
+                  type: string
+                  enum: [image/jpeg, image/png, image/webp]
+                size:
+                  type: integer
+                  description: 檔案大小（bytes），上限 5 MB
+                  minimum: 1
+                  maximum: 5242880
+      responses:
+        '200':
+          description: 上傳網址
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [uploadUrl, publicUrl, expiresAt]
+                properties:
+                  uploadUrl:
+                    type: string
+                    format: uri
+                    description: 預先簽章的 PUT 網址，短時間有效
+                  publicUrl:
+                    type: string
+                    format: uri
+                    description: 上傳後公開讀取的網址
+                  expiresAt:
+                    type: string
+                    format: date-time
+        '400': { $ref: '#/components/responses/ValidationError' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+
+  /admin/products/{productId}/images:
+    parameters:
+      - $ref: '#/components/parameters/ProductId'
+    post:
+      tags: [Admin Products]
+      operationId: adminAddProductImage
+      summary: 新增商品圖片
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ProductImageInput' }
+      responses:
+        '201':
+          description: 已新增
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ProductImage' }
+        '400': { $ref: '#/components/responses/ValidationError' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  /admin/products/{productId}/images/{imageId}:
+    parameters:
+      - $ref: '#/components/parameters/ProductId'
+      - name: imageId
+        in: path
+        required: true
+        schema: { $ref: '#/components/schemas/Id' }
+    patch:
+      tags: [Admin Products]
+      operationId: adminUpdateProductImage
+      summary: 修改圖片說明或排序
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              minProperties: 1
+              properties:
+                alt: { type: string, maxLength: 200 }
+                sortOrder: { type: integer, minimum: 0 }
+      responses:
+        '200':
+          description: 修改後的圖片
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ProductImage' }
+        '400': { $ref: '#/components/responses/ValidationError' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+    delete:
+      tags: [Admin Products]
+      operationId: adminDeleteProductImage
+      summary: 刪除商品圖片
+      description: 只刪資料庫紀錄；R2 上的檔案之後另外清理。
+      responses:
+        '204':
+          description: 已刪除
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  # ───────────── Admin: orders ─────────────
+  /admin/orders:
+    get:
+      tags: [Admin Orders]
+      operationId: adminListOrders
+      summary: 訂單查詢
+      description: 新的在前。
+      parameters:
+        - name: q
+          in: query
+          description: 搜尋訂單編號、收件人姓名、電話或 Email
+          schema: { type: string, maxLength: 100 }
+        - name: status
+          in: query
+          schema: { $ref: '#/components/schemas/OrderStatus' }
+        - name: from
+          in: query
+          description: 建立時間起（含）
+          schema: { type: string, format: date-time }
+        - name: to
+          in: query
+          description: 建立時間迄（不含）
+          schema: { type: string, format: date-time }
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/Size'
+      responses:
+        '200':
+          description: 訂單列表
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AdminOrderPage' }
+        '400': { $ref: '#/components/responses/ValidationError' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+
+  /admin/orders/{orderNo}:
+    parameters:
+      - $ref: '#/components/parameters/OrderNo'
+    get:
+      tags: [Admin Orders]
+      operationId: adminGetOrder
+      summary: 訂單詳細（含付款紀錄）
+      responses:
+        '200':
+          description: 訂單
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AdminOrder' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  /admin/orders/{orderNo}/shipment:
+    parameters:
+      - $ref: '#/components/parameters/OrderNo'
+    post:
+      tags: [Admin Orders]
+      operationId: adminCreateShipment
+      summary: 建立綠界物流單（出貨）
+      description: |
+        只有 `PAID` 訂單可以出貨。後端呼叫綠界物流 API 建單，取得 `logisticsId`、`trackingNo`，
+        出貨紀錄狀態變 `CREATED`。之後的物流狀態由綠界回呼更新（#24）。
+      responses:
+        '200':
+          description: 更新後的訂單
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AdminOrder' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/InvalidOrderState' }
+        '502':
+          description: 綠界物流 API 失敗（`code` = `ECPAY_ERROR`，`detail` 帶綠界回傳的訊息）
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
+
+  /admin/orders/{orderNo}/status:
+    parameters:
+      - $ref: '#/components/parameters/OrderNo'
+    post:
+      tags: [Admin Orders]
+      operationId: adminChangeOrderStatus
+      summary: 手動改訂單狀態
+      description: |
+        只允許這些轉換，其餘回 409：
+        - `PAID` → `SHIPPED`（不透過綠界物流、自行出貨時）
+        - `SHIPPED` → `COMPLETED`
+        - `PENDING_PAYMENT` → `CANCELLED`（回補庫存）
+
+        `REFUNDED` 由退款流程設定（#29、#30），不能在這裡改。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [status]
+              properties:
+                status:
+                  type: string
+                  enum: [SHIPPED, COMPLETED, CANCELLED]
+      responses:
+        '200':
+          description: 更新後的訂單
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AdminOrder' }
+        '400': { $ref: '#/components/responses/ValidationError' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/InvalidOrderState' }
+
+  # ───────────── ECPay callbacks ─────────────
+  /ecpay/payment/notify:
+    post:
+      tags: [ECPay callbacks]
+      operationId: ecpayPaymentNotify
+      summary: 付款結果通知（ReturnURL）
+      description: |
+        綠界在付款完成後 server-to-server 呼叫（#18）。後端必須：
+        1. 驗 `CheckMacValue`，不符就回 `0|CheckMacValue Error`
+        2. 比對 `MerchantTradeNo` 與 `TradeAmt` 和我方紀錄一致（#19）
+        3. 用 `TradeNo` 的 UNIQUE 限制擋重複通知（重複通知仍回 `1|OK`）
+        4. 訂單已取消卻收到付款要另外處理（#22）
+
+        處理成功一律回 HTTP 200 + 純文字 `1|OK`，否則綠界會重送。
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/x-www-form-urlencoded:
+            schema: { $ref: '#/components/schemas/EcpayFormFields' }
+      responses:
+        '200':
+          description: 給綠界的回覆
+          content:
+            text/plain:
+              schema: { type: string, examples: ['1|OK'] }
+        '400':
+          description: 驗章失敗
+          content:
+            text/plain:
+              schema: { type: string, examples: ['0|CheckMacValue Error'] }
+
+  /ecpay/logistics/cvs-map-reply:
+    post:
+      tags: [ECPay callbacks]
+      operationId: ecpayCvsMapReply
+      summary: 超商電子地圖選完門市（ServerReplyURL）
+      description: 使用者在綠界地圖選好門市後，綠界讓**瀏覽器** POST 到這裡；後端轉成 query string 302 導回前端結帳頁。
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/x-www-form-urlencoded:
+            schema: { $ref: '#/components/schemas/EcpayFormFields' }
+      responses:
+        '302':
+          description: 導回前端 `/checkout?method=…&storeId=…&storeName=…&storeAddress=…`
+          headers:
+            Location:
+              schema: { type: string }
+        '400':
+          description: 參數不完整
+          content:
+            text/plain:
+              schema: { type: string }
+
+  /ecpay/logistics/notify:
+    post:
+      tags: [ECPay callbacks]
+      operationId: ecpayLogisticsNotify
+      summary: 物流狀態通知
+      description: 綠界在物流狀態改變時呼叫（到店、取貨、退回）。驗 `CheckMacValue` 後更新 `shipments.status`，回 `1|OK`。
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/x-www-form-urlencoded:
+            schema: { $ref: '#/components/schemas/EcpayFormFields' }
+      responses:
+        '200':
+          description: 給綠界的回覆
+          content:
+            text/plain:
+              schema: { type: string, examples: ['1|OK'] }
+        '400':
+          description: 驗章失敗
+          content:
+            text/plain:
+              schema: { type: string, examples: ['0|CheckMacValue Error'] }
+
+components:
+  securitySchemes:
+    cookieAuth:
+      type: apiKey
+      in: cookie
+      name: access_token
+      description: 登入後由後端設定的 httpOnly JWT cookie。
+
+  headers:
+    SetAccessTokenCookie:
+      description: '`access_token=<JWT>; HttpOnly; Secure; SameSite=Lax; Path=/`'
+      schema: { type: string }
+
+  parameters:
+    Page:
+      name: page
+      in: query
+      description: 頁碼，從 0 開始
+      schema: { type: integer, minimum: 0, default: 0 }
+    Size:
+      name: size
+      in: query
+      description: 每頁筆數
+      schema: { type: integer, minimum: 1, maximum: 100, default: 20 }
+    ProductId:
+      name: productId
+      in: path
+      required: true
+      schema: { $ref: '#/components/schemas/Id' }
+    VariantId:
+      name: variantId
+      in: path
+      required: true
+      schema: { $ref: '#/components/schemas/Id' }
+    OrderNo:
+      name: orderNo
+      in: path
+      required: true
+      schema: { $ref: '#/components/schemas/OrderNo' }
+
+  responses:
+    ValidationError:
+      description: 請求格式或欄位錯誤（`code` = `VALIDATION_FAILED`，`errors` 列出每個欄位）
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/Problem' }
+    Unauthorized:
+      description: 未登入或登入已過期（`code` = `UNAUTHENTICATED`）
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/Problem' }
+    Forbidden:
+      description: 沒有權限，或 CSRF token 錯誤（`code` = `FORBIDDEN`）
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/Problem' }
+    NotFound:
+      description: 找不到資源（`code` = `NOT_FOUND`）
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/Problem' }
+    Conflict:
+      description: 資料衝突，看 `code`，例如 `SLUG_TAKEN`、`SKU_TAKEN`、`VERSION_CONFLICT`、`NO_ACTIVE_VARIANT`
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/Problem' }
+    OutOfStock:
+      description: 庫存不足，或規格已停用（`code` = `OUT_OF_STOCK`）
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/Problem' }
+    InvalidOrderState:
+      description: 訂單目前狀態不允許這個操作（`code` = `INVALID_ORDER_STATE`），例如已付款、已逾時
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/Problem' }
+
+  schemas:
+    # ── 共用 ──
+    Id:
+      type: integer
+      format: int64
+      minimum: 1
+    Slug:
+      type: string
+      pattern: '^[a-z0-9]+(?:-[a-z0-9]+)*$'
+      maxLength: 100
+      examples: [black-tee]
+    OrderNo:
+      type: string
+      description: 訂單編號，也當綠界 `MerchantTradeNo`（英數，上限 20 碼）
+      pattern: '^[A-Za-z0-9]{1,20}$'
+      examples: [EC2611210001]
+    Money:
+      type: integer
+      description: 新台幣元
+      minimum: 0
+    Quantity:
+      type: integer
+      minimum: 1
+      maximum: 99
+
+    Problem:
+      type: object
+      description: RFC 9457 Problem Details，外加 `code` 與 `errors`
+      required: [status, title, code]
+      properties:
+        type:
+          type: string
+          format: uri-reference
+          default: about:blank
+        title:
+          type: string
+          examples: [Conflict]
+        status:
+          type: integer
+          examples: [409]
+        detail:
+          type: string
+          description: 給人看的說明，不要拿來判斷邏輯
+        instance:
+          type: string
+          format: uri-reference
+        code:
+          type: string
+          description: 機器判斷用的錯誤代碼
+          examples: [OUT_OF_STOCK]
+        errors:
+          type: array
+          description: 欄位驗證錯誤（`VALIDATION_FAILED` 時）
+          items:
+            type: object
+            required: [field, message]
+            properties:
+              field: { type: string, examples: [recipient.phone] }
+              message: { type: string }
+        items:
+          type: array
+          description: 庫存不足的品項（`OUT_OF_STOCK` 時）
+          items:
+            type: object
+            required: [variantId, available]
+            properties:
+              variantId: { $ref: '#/components/schemas/Id' }
+              available:
+                type: integer
+                minimum: 0
+                description: 目前可購買數量
+
+    PageMetadata:
+      type: object
+      required: [size, number, totalElements, totalPages]
+      properties:
+        size: { type: integer }
+        number: { type: integer, description: 目前頁碼，從 0 開始 }
+        totalElements: { type: integer, format: int64 }
+        totalPages: { type: integer }
+
+    EcpayForm:
+      type: object
+      description: 前端照這個建 `<form method="post" action="{action}">`，每個 `fields` 放一個 hidden input，然後自動送出。
+      required: [action, fields]
+      properties:
+        action:
+          type: string
+          format: uri
+          examples: ['https://payment-stage.ecpay.com.tw/Cashier/AioCheckOut/V5']
+        fields:
+          type: object
+          additionalProperties: { type: string }
+
+    EcpayFormFields:
+      type: object
+      description: 綠界送來的欄位（依 API 而不同，見綠界文件），值都是字串。
+      additionalProperties: { type: string }
+
+    # ── 會員 ──
+    User:
+      type: object
+      required: [id, email, name, role, createdAt]
+      properties:
+        id: { $ref: '#/components/schemas/Id' }
+        email: { type: string, format: email }
+        name: { type: string }
+        phone: { type: [string, 'null'] }
+        role:
+          type: string
+          enum: [CUSTOMER, ADMIN]
+        createdAt: { type: string, format: date-time }
+    RegisterRequest:
+      type: object
+      required: [email, password, name]
+      properties:
+        email: { type: string, format: email, maxLength: 254 }
+        password:
+          type: string
+          minLength: 8
+          maxLength: 72
+          description: 8–72 字元（72 是 bcrypt 上限）
+        name: { type: string, minLength: 1, maxLength: 50 }
+        phone: { $ref: '#/components/schemas/MobilePhone' }
+    LoginRequest:
+      type: object
+      required: [email, password]
+      properties:
+        email: { type: string, format: email }
+        password: { type: string }
+    MobilePhone:
+      type: string
+      description: 台灣手機號碼（超商取貨簡訊通知需要）
+      pattern: '^09\d{8}$'
+      examples: ['0912345678']
+
+    # ── 商品 ──
+    ProductStatus:
+      type: string
+      enum: [DRAFT, ACTIVE, ARCHIVED]
+    ProductImage:
+      type: object
+      required: [id, url, alt, sortOrder]
+      properties:
+        id: { $ref: '#/components/schemas/Id' }
+        url: { type: string, format: uri }
+        alt: { type: string }
+        sortOrder: { type: integer }
+    ProductImageInput:
+      type: object
+      required: [url]
+      properties:
+        url:
+          type: string
+          format: uri
+          description: '`adminPresignUpload` 回傳的 `publicUrl`'
+        alt: { type: string, maxLength: 200, default: '' }
+        sortOrder: { type: integer, minimum: 0, default: 0 }
+    ProductSummary:
+      type: object
+      required: [id, slug, name, priceMin, priceMax, inStock]
+      properties:
+        id: { $ref: '#/components/schemas/Id' }
+        slug: { $ref: '#/components/schemas/Slug' }
+        name: { type: string }
+        priceMin:
+          $ref: '#/components/schemas/Money'
+          description: 啟用中規格的最低價
+        priceMax:
+          $ref: '#/components/schemas/Money'
+          description: 啟用中規格的最高價，和 `priceMin` 相同時只顯示一個價格
+        coverImage:
+          description: 排序第一的圖片，沒有圖時為 null
+          oneOf:
+            - $ref: '#/components/schemas/ProductImage'
+            - type: 'null'
+        inStock:
+          type: boolean
+          description: 至少一個啟用中規格有庫存
+    ProductSummaryPage:
+      type: object
+      required: [content, page]
+      properties:
+        content:
+          type: array
+          items: { $ref: '#/components/schemas/ProductSummary' }
+        page: { $ref: '#/components/schemas/PageMetadata' }
+    ProductVariant:
+      type: object
+      required: [id, sku, name, price, stock]
+      properties:
+        id: { $ref: '#/components/schemas/Id' }
+        sku: { type: string }
+        name: { type: string, examples: [M / 黑色] }
+        price: { $ref: '#/components/schemas/Money' }
+        stock:
+          type: integer
+          minimum: 0
+          description: 目前庫存，數量選單上限用。0 = 售完
+    ProductDetail:
+      type: object
+      required: [id, slug, name, description, images, variants]
+      properties:
+        id: { $ref: '#/components/schemas/Id' }
+        slug: { $ref: '#/components/schemas/Slug' }
+        name: { type: string }
+        description: { type: string, description: 純文字，換行用 `\n` }
+        images:
+          type: array
+          description: 已依 `sortOrder` 排序
+          items: { $ref: '#/components/schemas/ProductImage' }
+        variants:
+          type: array
+          items: { $ref: '#/components/schemas/ProductVariant' }
+
+    # ── 購物車 ──
+    CartItemInput:
+      type: object
+      required: [variantId, quantity]
+      properties:
+        variantId: { $ref: '#/components/schemas/Id' }
+        quantity: { $ref: '#/components/schemas/Quantity' }
+    CartItem:
+      type: object
+      required: [variantId, productSlug, productName, variantName, sku, unitPrice, quantity, lineTotal, stock, available]
+      properties:
+        variantId: { $ref: '#/components/schemas/Id' }
+        productSlug: { $ref: '#/components/schemas/Slug' }
+        productName: { type: string }
+        variantName: { type: string }
+        sku: { type: string }
+        imageUrl: { type: [string, 'null'], format: uri }
+        unitPrice: { $ref: '#/components/schemas/Money' }
+        quantity: { $ref: '#/components/schemas/Quantity' }
+        lineTotal:
+          $ref: '#/components/schemas/Money'
+          description: unitPrice × quantity
+        stock: { type: integer, minimum: 0 }
+        available:
+          type: boolean
+          description: 商品仍上架、規格仍啟用，且庫存 ≥ 數量。任一品項為 false 時結帳會失敗
+    Cart:
+      type: object
+      required: [items, subtotal]
+      properties:
+        items:
+          type: array
+          items: { $ref: '#/components/schemas/CartItem' }
+        subtotal:
+          $ref: '#/components/schemas/Money'
+          description: 所有品項 lineTotal 加總，不含運費
+
+    # ── 運送 ──
+    ShippingMethod:
+      type: string
+      description: |
+        - `CVS_711` 7-ELEVEN、`CVS_FAMILY` 全家、`CVS_HILIFE` 萊爾富、`CVS_OK` OK 超商：超商取貨
+        - `HOME`：宅配
+      enum: [CVS_711, CVS_FAMILY, CVS_HILIFE, CVS_OK, HOME]
+    CvsMethod:
+      type: string
+      enum: [CVS_711, CVS_FAMILY, CVS_HILIFE, CVS_OK]
+    ShippingOption:
+      type: object
+      required: [method, name, fee]
+      properties:
+        method: { $ref: '#/components/schemas/ShippingMethod' }
+        name: { type: string, examples: [7-ELEVEN 取貨] }
+        fee: { $ref: '#/components/schemas/Money' }
+        freeShippingThreshold:
+          oneOf:
+            - $ref: '#/components/schemas/Money'
+            - type: 'null'
+          description: 小計達到這個金額免運，null = 沒有免運
+    CvsStore:
+      type: object
+      required: [id, name, address]
+      properties:
+        id: { type: string, description: 門市代號（綠界 `CVSStoreID`） }
+        name: { type: string }
+        address: { type: string }
+    ShippingInput:
+      description: 依 `method` 區分：超商取貨帶 `store`，宅配帶 `address`。
+      oneOf:
+        - $ref: '#/components/schemas/CvsShippingInput'
+        - $ref: '#/components/schemas/HomeShippingInput'
+      discriminator:
+        propertyName: method
+        mapping:
+          CVS_711: '#/components/schemas/CvsShippingInput'
+          CVS_FAMILY: '#/components/schemas/CvsShippingInput'
+          CVS_HILIFE: '#/components/schemas/CvsShippingInput'
+          CVS_OK: '#/components/schemas/CvsShippingInput'
+          HOME: '#/components/schemas/HomeShippingInput'
+    CvsShippingInput:
+      type: object
+      required: [method, store]
+      properties:
+        method: { $ref: '#/components/schemas/CvsMethod' }
+        store:
+          $ref: '#/components/schemas/CvsStore'
+          description: 從 `/ecpay/logistics/cvs-map-reply` 導回結帳頁的 query string 取得
+    HomeShippingInput:
+      type: object
+      required: [method, address]
+      properties:
+        method: { type: string, const: HOME }
+        address:
+          type: string
+          minLength: 5
+          maxLength: 200
+          description: 宅配地址
+    ShipmentStatus:
+      type: string
+      description: |
+        - `PENDING`：尚未建立物流單
+        - `CREATED`：已建立物流單，等寄貨
+        - `SHIPPED`：已寄出
+        - `ARRIVED`：已到店
+        - `PICKED_UP`：已取貨
+        - `RETURNED`：未取退回
+      enum: [PENDING, CREATED, SHIPPED, ARRIVED, PICKED_UP, RETURNED]
+    Shipment:
+      type: object
+      required: [method, status]
+      properties:
+        method: { $ref: '#/components/schemas/ShippingMethod' }
+        store:
+          oneOf:
+            - $ref: '#/components/schemas/CvsStore'
+            - type: 'null'
+        address: { type: [string, 'null'] }
+        status: { $ref: '#/components/schemas/ShipmentStatus' }
+        trackingNo: { type: [string, 'null'], description: 寄貨編號 }
+        shippedAt: { type: [string, 'null'], format: date-time }
+
+    # ── 訂單 ──
+    OrderStatus:
+      type: string
+      description: |
+        - `PENDING_PAYMENT`：待付款（逾 `expiresAt` 自動取消）
+        - `PAID`：已付款，待出貨
+        - `SHIPPED`：已出貨
+        - `COMPLETED`：已完成
+        - `CANCELLED`：已取消
+        - `REFUNDED`：已退款
+      enum: [PENDING_PAYMENT, PAID, SHIPPED, COMPLETED, CANCELLED, REFUNDED]
+    Recipient:
+      type: object
+      required: [name, phone, email]
+      properties:
+        name:
+          type: string
+          minLength: 1
+          maxLength: 10
+          description: 收件人姓名（綠界物流限制：中文 2–5 字或英文 4–10 字，後端會再驗）
+        phone: { $ref: '#/components/schemas/MobilePhone' }
+        email: { type: string, format: email, maxLength: 254 }
+    CreateOrderRequest:
+      type: object
+      required: [recipient, shipping]
+      properties:
+        recipient: { $ref: '#/components/schemas/Recipient' }
+        shipping: { $ref: '#/components/schemas/ShippingInput' }
+        expectedTotal:
+          $ref: '#/components/schemas/Money'
+          description: 結帳頁顯示給客人的總額。有帶的話，後端算出來不同就回 409 `TOTAL_CHANGED`，避免客人付到沒看過的金額
+    OrderItem:
+      type: object
+      description: 下單當時的品名與價格快照，之後改商品不影響
+      required: [productName, variantName, sku, unitPrice, quantity, lineTotal]
+      properties:
+        productName: { type: string }
+        variantName: { type: string }
+        sku: { type: string }
+        unitPrice: { $ref: '#/components/schemas/Money' }
+        quantity: { $ref: '#/components/schemas/Quantity' }
+        lineTotal: { $ref: '#/components/schemas/Money' }
+    Order:
+      type: object
+      required: [orderNo, status, items, subtotal, shippingFee, total, recipient, shipment, expiresAt, createdAt]
+      properties:
+        orderNo: { $ref: '#/components/schemas/OrderNo' }
+        status: { $ref: '#/components/schemas/OrderStatus' }
+        items:
+          type: array
+          items: { $ref: '#/components/schemas/OrderItem' }
+        subtotal: { $ref: '#/components/schemas/Money' }
+        shippingFee: { $ref: '#/components/schemas/Money' }
+        total:
+          $ref: '#/components/schemas/Money'
+          description: subtotal + shippingFee
+        recipient: { $ref: '#/components/schemas/Recipient' }
+        shipment: { $ref: '#/components/schemas/Shipment' }
+        expiresAt: { type: string, format: date-time, description: 付款期限 }
+        paidAt: { type: [string, 'null'], format: date-time }
+        cancelledAt: { type: [string, 'null'], format: date-time }
+        createdAt: { type: string, format: date-time }
+    OrderSummary:
+      type: object
+      required: [orderNo, status, total, itemCount, createdAt]
+      properties:
+        orderNo: { $ref: '#/components/schemas/OrderNo' }
+        status: { $ref: '#/components/schemas/OrderStatus' }
+        total: { $ref: '#/components/schemas/Money' }
+        itemCount: { type: integer, description: 商品總件數 }
+        createdAt: { type: string, format: date-time }
+    OrderPage:
+      type: object
+      required: [content, page]
+      properties:
+        content:
+          type: array
+          items: { $ref: '#/components/schemas/OrderSummary' }
+        page: { $ref: '#/components/schemas/PageMetadata' }
+
+    # ── 後台 ──
+    AdminVariant:
+      type: object
+      required: [id, sku, name, price, stock, active, version]
+      properties:
+        id: { $ref: '#/components/schemas/Id' }
+        sku: { type: string }
+        name: { type: string }
+        price: { $ref: '#/components/schemas/Money' }
+        stock: { type: integer, minimum: 0 }
+        active: { type: boolean }
+        version:
+          type: integer
+          description: 樂觀鎖版本，修改時原樣帶回
+    AdminVariantCreate:
+      type: object
+      required: [sku, name, price]
+      properties:
+        sku: { type: string, minLength: 1, maxLength: 50 }
+        name: { type: string, minLength: 1, maxLength: 50 }
+        price: { $ref: '#/components/schemas/Money' }
+        stock: { type: integer, minimum: 0, default: 0 }
+    AdminVariantUpdate:
+      type: object
+      required: [version]
+      minProperties: 2
+      properties:
+        version: { type: integer }
+        sku: { type: string, minLength: 1, maxLength: 50 }
+        name: { type: string, minLength: 1, maxLength: 50 }
+        price: { $ref: '#/components/schemas/Money' }
+        stock:
+          type: integer
+          minimum: 0
+          description: 直接設定庫存量（不是加減）
+        active: { type: boolean }
+    AdminProduct:
+      type: object
+      required: [id, slug, name, description, status, images, variants, createdAt, updatedAt]
+      properties:
+        id: { $ref: '#/components/schemas/Id' }
+        slug: { $ref: '#/components/schemas/Slug' }
+        name: { type: string }
+        description: { type: string }
+        status: { $ref: '#/components/schemas/ProductStatus' }
+        images:
+          type: array
+          items: { $ref: '#/components/schemas/ProductImage' }
+        variants:
+          type: array
+          description: 包含停用的規格
+          items: { $ref: '#/components/schemas/AdminVariant' }
+        createdAt: { type: string, format: date-time }
+        updatedAt: { type: string, format: date-time }
+    AdminProductSummary:
+      type: object
+      required: [id, slug, name, status, variantCount, totalStock, updatedAt]
+      properties:
+        id: { $ref: '#/components/schemas/Id' }
+        slug: { $ref: '#/components/schemas/Slug' }
+        name: { type: string }
+        status: { $ref: '#/components/schemas/ProductStatus' }
+        coverImageUrl: { type: [string, 'null'], format: uri }
+        variantCount: { type: integer }
+        totalStock: { type: integer, description: 啟用中規格的庫存加總 }
+        updatedAt: { type: string, format: date-time }
+    AdminProductPage:
+      type: object
+      required: [content, page]
+      properties:
+        content:
+          type: array
+          items: { $ref: '#/components/schemas/AdminProductSummary' }
+        page: { $ref: '#/components/schemas/PageMetadata' }
+    AdminProductCreate:
+      type: object
+      required: [name, slug]
+      properties:
+        name: { type: string, minLength: 1, maxLength: 100 }
+        slug: { $ref: '#/components/schemas/Slug' }
+        description: { type: string, maxLength: 5000, default: '' }
+    AdminProductUpdate:
+      type: object
+      minProperties: 1
+      properties:
+        name: { type: string, minLength: 1, maxLength: 100 }
+        slug:
+          $ref: '#/components/schemas/Slug'
+          description: 改 slug 會讓舊的商品網址失效，上架後盡量不要改
+        description: { type: string, maxLength: 5000 }
+        status: { $ref: '#/components/schemas/ProductStatus' }
+    Payment:
+      type: object
+      required: [merchantTradeNo, amount, status, createdAt]
+      properties:
+        merchantTradeNo: { type: string }
+        tradeNo: { type: [string, 'null'], description: 綠界交易編號 }
+        paymentType: { type: [string, 'null'], examples: [Credit_CreditCard] }
+        amount: { $ref: '#/components/schemas/Money' }
+        status:
+          type: string
+          enum: [PENDING, PAID, FAILED, REFUNDED]
+        paidAt: { type: [string, 'null'], format: date-time }
+        createdAt: { type: string, format: date-time }
+    AdminOrder:
+      allOf:
+        - $ref: '#/components/schemas/Order'
+        - type: object
+          required: [userId, payments]
+          properties:
+            userId: { $ref: '#/components/schemas/Id' }
+            payments:
+              type: array
+              description: 這筆訂單所有付款嘗試，新的在前
+              items: { $ref: '#/components/schemas/Payment' }
+            shipment:
+              allOf:
+                - $ref: '#/components/schemas/Shipment'
+                - type: object
+                  properties:
+                    logisticsId: { type: [string, 'null'], description: 綠界 `AllPayLogisticsID` }
+    AdminOrderSummary:
+      allOf:
+        - $ref: '#/components/schemas/OrderSummary'
+        - type: object
+          required: [recipientName, shippingMethod, shipmentStatus]
+          properties:
+            recipientName: { type: string }
+            shippingMethod: { $ref: '#/components/schemas/ShippingMethod' }
+            shipmentStatus: { $ref: '#/components/schemas/ShipmentStatus' }
+    AdminOrderPage:
+      type: object
+      required: [content, page]
+      properties:
+        content:
+          type: array
+          items: { $ref: '#/components/schemas/AdminOrderSummary' }
+        page: { $ref: '#/components/schemas/PageMetadata' }
