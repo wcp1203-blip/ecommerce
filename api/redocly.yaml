@@ -1,0 +1,14 @@
+# Redocly CLI 設定：npx @redocly/cli@2.72.1 lint（在 api/ 目錄執行）
+apis:
+  ecommerce:
+    root: openapi.yaml
+
+extends:
+  - recommended
+
+rules:
+  # 每個操作都要有 operationId，前端產生型別時會用它當函式名稱
+  operation-operationId: error
+  operation-operationId-unique: error
+  # 綠界回呼回 text/plain，不需要 4xx 是 problem+json
+  operation-4xx-problem-details-rfc7807: off

@@ -1,0 +1,11 @@
+# Redocly lint 刻意忽略的地方（每一條都要寫原因）
+openapi.yaml:
+  # 目前只有本機後端；正式網域定好（#8）後再加 server
+  no-server-example.com:
+    - '#/servers/0/url'
+  # 沒有參數、不需登入，不會有 4xx
+  operation-4xx-response:
+    - '#/paths/~1shipping-methods/get/responses'
+  # 綠界讓瀏覽器 POST 過來，本來就是 302 導回前端
+  operation-2xx-response:
+    - '#/paths/~1ecpay~1logistics~1cvs-map-reply/post/responses'

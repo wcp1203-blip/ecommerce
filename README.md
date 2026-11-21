@@ -92,6 +92,26 @@ cd backend && ./mvnw verify
 - 後端啟動時 Flyway 會自動執行還沒跑過的 migration；Hibernate 設成 `validate`，只檢查不改表。
 - 本機資料亂掉想重來：`docker compose down -v && docker compose up -d`，再啟動後端即可。
 
+## API 規格（OpenAPI）
+
+前後端的介面以 [`api/openapi.yaml`](api/openapi.yaml) 為準（spec-first）：
+
+- 要新增或修改 API，**先改這份規格、開 PR 討論合併**，前後端再各自照規格實作，可以平行開發。
+- 共通規則（金額、錯誤格式、分頁、登入 cookie、CSRF、綠界導頁）寫在檔案開頭的 `info.description`。
+- 改完先檢查格式（在 `api/` 目錄執行）：
+
+```bash
+cd api && npx @redocly/cli@2.72.1 lint
+```
+
+- 想看網頁版文件：
+
+```bash
+cd api && npx @redocly/cli@2.72.1 build-docs -o api-docs.html
+```
+
+產生的 `api-docs.html` 用瀏覽器打開即可（已在 `.gitignore`，不會進 git）。
+
 ## 開發流程
 
 - 任務都在 [Issues](https://github.com/wcp1203-blip/ecommerce/issues)，依週次分在各個 milestone。
