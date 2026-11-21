@@ -319,7 +319,7 @@ paths:
               type: object
               required: [method]
               properties:
-                method: { $ref: '#/components/schemas/CvsMethod' }
+                method: { $ref: '#/components/schemas/ShippingMethod' }
       responses:
         '200':
           description: 要自動送出的表單
@@ -1217,11 +1217,10 @@ components:
     ShippingMethod:
       type: string
       description: |
-        - `CVS_711` 7-ELEVEN、`CVS_FAMILY` 全家、`CVS_HILIFE` 萊爾富、`CVS_OK` OK 超商：超商取貨
-        - `HOME`：宅配
-      enum: [CVS_711, CVS_FAMILY, CVS_HILIFE, CVS_OK, HOME]
-    CvsMethod:
-      type: string
+        超商取貨：`CVS_711` 7-ELEVEN、`CVS_FAMILY` 全家、`CVS_HILIFE` 萊爾富、`CVS_OK` OK 超商。
+
+        **目前不開放宅配**。資料表 `shipments.method` 的 CHECK 仍允許 `HOME`（V1 已合併不能改），
+        但 API 不接受也不會回傳；之後要開放時再加 migration 補地址欄位、並在這裡加回 `HOME`。
       enum: [CVS_711, CVS_FAMILY, CVS_HILIFE, CVS_OK]
     ShippingOption:
       type: object
@@ -1243,36 +1242,13 @@ components:
         name: { type: string }
         address: { type: string }
     ShippingInput:
-      description: 依 `method` 區分：超商取貨帶 `store`，宅配帶 `address`。
-      oneOf:
-        - $ref: '#/components/schemas/CvsShippingInput'
-        - $ref: '#/components/schemas/HomeShippingInput'
-      discriminator:
-        propertyName: method
-        mapping:
-          CVS_711: '#/components/schemas/CvsShippingInput'
-          CVS_FAMILY: '#/components/schemas/CvsShippingInput'
-          CVS_HILIFE: '#/components/schemas/CvsShippingInput'
-          CVS_OK: '#/components/schemas/CvsShippingInput'
-          HOME: '#/components/schemas/HomeShippingInput'
-    CvsShippingInput:
       type: object
       required: [method, store]
       properties:
-        method: { $ref: '#/components/schemas/CvsMethod' }
+        method: { $ref: '#/components/schemas/ShippingMethod' }
         store:
           $ref: '#/components/schemas/CvsStore'
           description: 從 `/ecpay/logistics/cvs-map-reply` 導回結帳頁的 query string 取得
-    HomeShippingInput:
-      type: object
-      required: [method, address]
-      properties:
-        method: { type: string, const: HOME }
-        address:
-          type: string
-          minLength: 5
-          maxLength: 200
-          description: 宅配地址
     ShipmentStatus:
       type: string
       description: |
@@ -1285,14 +1261,10 @@ components:
       enum: [PENDING, CREATED, SHIPPED, ARRIVED, PICKED_UP, RETURNED]
     Shipment:
       type: object
-      required: [method, status]
+      required: [method, store, status]
       properties:
         method: { $ref: '#/components/schemas/ShippingMethod' }
-        store:
-          oneOf:
-            - $ref: '#/components/schemas/CvsStore'
-            - type: 'null'
-        address: { type: [string, 'null'] }
+        store: { $ref: '#/components/schemas/CvsStore' }
         status: { $ref: '#/components/schemas/ShipmentStatus' }
         trackingNo: { type: [string, 'null'], description: 寄貨編號 }
         shippedAt: { type: [string, 'null'], format: date-time }
