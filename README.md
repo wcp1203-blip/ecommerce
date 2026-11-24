@@ -1,6 +1,6 @@
 # ecommerce
 
-電商網站：Next.js + Spring Boot + PostgreSQL，金流／物流／發票串接綠界。
+電商網站：Next.js + Spring Boot + PostgreSQL + Redis，金流／物流／發票串接綠界。
 
 ## 專案結構
 
@@ -10,11 +10,34 @@ ecommerce/
 └── backend/    Spring Boot 4 + Java 25（Maven）
 ```
 
+## 資料架構
+
+PostgreSQL 和 Redis 混搭，依資料的性質分開存：
+
+```
+Spring Boot 後端
+├── PostgreSQL（主資料庫）：訂單、付款、商品、庫存、會員、出貨
+└── Redis（快取）：登入狀態、購物車、熱門排行
+```
+
+| 存在哪裡 | 資料 | 原因 |
+|---|---|---|
+| PostgreSQL | 訂單、付款、商品、庫存、會員、出貨 | 牽涉金錢和庫存，需要 transaction，不能遺失 |
+| Redis | 登入狀態（Spring Session，#13） | 登出、停權可以馬上失效 |
+| Redis | 購物車（#10） | 讀寫頻繁，可以設過期時間 |
+| Redis | 熱門排行（#41） | Sorted Set 內建排名 |
+
+規則：
+
+- **價格和庫存一律以 PostgreSQL 為準。** 結帳時從 PostgreSQL 重新讀取，不信任 Redis 或前端送來的資料。
+- Redis 只放可以重建、或遺失也能接受的資料，例如購物車掉了客人重新加入、排行可以從 `order_items` 重算。
+- Redis 還沒加進 `compose.yaml`，在 #40 處理。
+
 ## 需要的工具
 
 - Node.js 20 以上（含 npm）
 - **JDK 25**（必須是 25，JDK 17 或 21 會 build 失敗；不必另外裝 Maven，用 `backend/mvnw`）
-- Docker Desktop（本機跑 PostgreSQL，以及後端測試用）
+- Docker Desktop（本機跑 PostgreSQL、Redis，以及後端測試用）
 
 ### 安裝 JDK 25
 
