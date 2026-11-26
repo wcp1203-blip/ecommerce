@@ -16,7 +16,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7
         with:
           # 要完整歷史：PR 裡任何一個 commit 曾經放過密碼都要抓到
           fetch-depth: 0
