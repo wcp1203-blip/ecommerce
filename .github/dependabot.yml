@@ -1,0 +1,55 @@
+# Dependabot 版本更新：每週一檢查一次，有新版就開 PR（CI 會自動跑）。
+# 小版本和修補版合成一個 PR，避免每週被一堆 PR 淹沒；大版本各自開 PR，要人看過才合併。
+version: 2
+updates:
+  - package-ecosystem: npm
+    directory: /frontend
+    schedule:
+      interval: weekly
+      day: monday
+      timezone: Asia/Taipei
+    open-pull-requests-limit: 5
+    commit-message:
+      prefix: "deps(frontend)"
+    groups:
+      frontend-minor-patch:
+        update-types: [minor, patch]
+
+  - package-ecosystem: maven
+    directory: /backend
+    schedule:
+      interval: weekly
+      day: monday
+      timezone: Asia/Taipei
+    open-pull-requests-limit: 5
+    commit-message:
+      prefix: "deps(backend)"
+    groups:
+      backend-minor-patch:
+        update-types: [minor, patch]
+
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+      day: monday
+      timezone: Asia/Taipei
+    commit-message:
+      prefix: "deps(ci)"
+    groups:
+      actions:
+        patterns: ["*"]
+
+  # compose.yaml 的 postgres 映像。大版本（18 → 19）要搬資料、也要同步改
+  # TestcontainersConfiguration.java，所以不讓 Dependabot 自動升。
+  - package-ecosystem: docker-compose
+    directory: /
+    schedule:
+      interval: weekly
+      day: monday
+      timezone: Asia/Taipei
+    commit-message:
+      prefix: "deps(docker)"
+    ignore:
+      - dependency-name: postgres
+        update-types: [version-update:semver-major]
