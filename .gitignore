@@ -4,6 +4,13 @@
 .env
 .env.*
 !.env.example
+# 憑證與金鑰檔（Spring Boot application-*.properties 放正式設定時也別 commit，改用環境變數）
+*.pem
+*.key
+*.p12
+*.pfx
+*.jks
+*.keystore
 
 # 作業系統
 .DS_Store

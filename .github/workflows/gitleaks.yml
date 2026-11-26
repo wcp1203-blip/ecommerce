@@ -1,0 +1,27 @@
+# 每個 PR 和推到 main 都用 gitleaks 掃一次，有密碼、金鑰、token 被 commit 就失敗。
+# 用官方 Docker 映像，不用 gitleaks-action（那個在組織帳號下要授權碼）。
+name: Secret scan
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  gitleaks:
+    name: gitleaks 密碼掃描
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          # 要完整歷史：PR 裡任何一個 commit 曾經放過密碼都要抓到
+          fetch-depth: 0
+      - name: Scan git history
+        run: >-
+          docker run --rm --user "$(id -u):$(id -g)" -v "$PWD:/repo"
+          ghcr.io/gitleaks/gitleaks:v8.21.2
+          git /repo --redact --verbose --exit-code 1

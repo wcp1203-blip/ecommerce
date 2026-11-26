@@ -135,6 +135,16 @@ cd api && npx @redocly/cli@2.72.1 build-docs -o api-docs.html
 
 產生的 `api-docs.html` 用瀏覽器打開即可（已在 `.gitignore`，不會進 git）。
 
+## 密碼與金鑰
+
+- 密碼、綠界金鑰、資料庫連線字串**只放 `.env`（本機）或 GitHub Secrets／部署平台的環境變數**，不要寫進程式碼或設定檔。
+- 每個 PR 都會跑 gitleaks 掃描，發現疑似密碼就會擋下。被擋時：把密碼從程式碼移掉，**並且到對應平台換一組新的**（已經推上 GitHub 就當作外洩了）。
+- 想在 push 前先自己掃（需要 Docker）：
+
+```bash
+docker run --rm -v "$PWD:/repo" ghcr.io/gitleaks/gitleaks:v8.21.2 git /repo --redact --verbose
+```
+
 ## 開發流程
 
 - 任務都在 [Issues](https://github.com/wcp1203-blip/ecommerce/issues)，依週次分在各個 milestone。
