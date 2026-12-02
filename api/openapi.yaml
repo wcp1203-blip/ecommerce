@@ -1009,7 +1009,10 @@ components:
           format: uri-reference
         code:
           type: string
-          description: 機器判斷用的錯誤代碼
+          description: |
+            機器判斷用的錯誤代碼。各 API 的代碼寫在該 API 的錯誤回應說明裡，另外所有 API 都可能回：
+            - `INTERNAL_ERROR`（500）：伺服器沒有預期到的錯誤，`detail` 不含內部細節
+            - 其他框架層錯誤用 HTTP 狀態名稱，例如 `METHOD_NOT_ALLOWED`（405）、`UNSUPPORTED_MEDIA_TYPE`（415）
           examples: [OUT_OF_STOCK]
         errors:
           type: array
