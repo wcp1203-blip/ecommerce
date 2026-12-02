@@ -146,6 +146,7 @@ paths:
           schema: { type: string, maxLength: 100 }
         - name: sort
           in: query
+          description: 價格排序都依 `priceMin`（最低價）；價格相同時新上架的在前
           schema:
             type: string
             enum: [newest, price_asc, price_desc]
