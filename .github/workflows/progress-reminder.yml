@@ -1,0 +1,40 @@
+# 每 3 天早上 9 點（台灣時間）整理進度：在 #121 留言 @ 負責的人，並送到 Discord。
+# cron 的 */3 每到月初就會重算，所以排程每天跑，由腳本判斷今天是不是提醒日。
+# 想馬上看一次：Actions → 進度提醒 → Run workflow（會忽略「每 3 天」直接跑）。
+name: 進度提醒
+
+on:
+  schedule:
+    - cron: "0 1 * * *" # UTC 01:00 = 台灣 09:00
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: "只印出內容，不留言也不送 Discord"
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+  issues: write
+  pull-requests: read
+
+concurrency:
+  group: progress-reminder
+
+jobs:
+  remind:
+    name: 整理進度並提醒
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.13"
+      - run: python .github/scripts/progress_reminder.py
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REMINDER_ISSUE: "121"
+          DISCORD_WEBHOOK_URL: ${{ secrets.DISCORD_WEBHOOK_URL }}
+          FORCE: ${{ github.event_name == 'workflow_dispatch' }}
+          DRY_RUN: ${{ inputs.dry_run || false }}
