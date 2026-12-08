@@ -445,6 +445,7 @@ paths:
       tags: [Admin Products]
       operationId: adminListProducts
       summary: 商品列表（含草稿、封存）
+      description: 最近修改的在前。還沒有規格的商品也會列出（`variantCount` = 0）。
       parameters:
         - name: q
           in: query

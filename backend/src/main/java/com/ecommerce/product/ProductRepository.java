@@ -1,5 +1,6 @@
 package com.ecommerce.product;
 
+import java.util.Collection;
 import java.util.Optional;
 
 import org.springframework.data.domain.Page;
@@ -55,5 +56,46 @@ interface ProductRepository extends JpaRepository<Product, Long> {
 			""")
 	Page<ProductSummaryRow> findActiveSummaries(@Param("pattern") String pattern, @Param("sort") String sort,
 			Pageable pageable);
+
+	/**
+	 * 後台商品列表：包含草稿、封存，也包含還沒有任何規格的商品。
+	 *
+	 * <ul>
+	 * <li>LEFT JOIN：沒有規格的商品也要列出來（一般 JOIN 會把它們漏掉），這時 v 是 NULL，COUNT(v) 是 0、SUM 是 NULL，
+	 * 所以用 COALESCE 把 NULL 換成 0</li>
+	 * <li>statuses：要列哪些狀態。不篩選時傳入全部狀態，避免「參數是 NULL」的寫法在 PostgreSQL 上判斷不出型別</li>
+	 * <li>搜尋比對商品名稱，或「任何一個規格的 SKU」（EXISTS 子查詢）</li>
+	 * <li>最近修改的在前</li>
+	 * </ul>
+	 */
+	@Query(value = """
+			SELECT new com.ecommerce.product.AdminProductSummaryRow(
+			    p.id, p.slug, p.name, p.status,
+			    COUNT(v),
+			    COALESCE(SUM(CASE WHEN v.active = true THEN v.stock ELSE 0 END), 0L),
+			    p.updatedAt)
+			FROM Product p LEFT JOIN p.variants v
+			WHERE p.status IN :statuses
+			  AND (LOWER(p.name) LIKE :pattern ESCAPE '!'
+			       OR EXISTS (SELECT 1 FROM ProductVariant sv
+			                  WHERE sv.product = p AND LOWER(sv.sku) LIKE :pattern ESCAPE '!'))
+			GROUP BY p.id, p.slug, p.name, p.status, p.updatedAt
+			ORDER BY p.updatedAt DESC, p.id DESC
+			""", countQuery = """
+			SELECT COUNT(p)
+			FROM Product p
+			WHERE p.status IN :statuses
+			  AND (LOWER(p.name) LIKE :pattern ESCAPE '!'
+			       OR EXISTS (SELECT 1 FROM ProductVariant sv
+			                  WHERE sv.product = p AND LOWER(sv.sku) LIKE :pattern ESCAPE '!'))
+			""")
+	Page<AdminProductSummaryRow> findAdminSummaries(@Param("pattern") String pattern,
+			@Param("statuses") Collection<ProductStatus> statuses, Pageable pageable);
+
+	/** 新增商品前檢查 slug 有沒有被用過 */
+	boolean existsBySlug(String slug);
+
+	/** 修改 slug 時檢查：有沒有「別的商品」用了這個 slug */
+	boolean existsBySlugAndIdNot(String slug, Long id);
 
 }
