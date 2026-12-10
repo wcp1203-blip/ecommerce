@@ -1,6 +1,5 @@
 package com.ecommerce.product;
 
-import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -39,10 +38,13 @@ public class ProductService {
 				PageRequest.of(page, size));
 
 		// 一次查出這一頁所有商品的封面，避免 N+1
-		Map<Long, ProductImageResponse> covers = findCovers(rows.map(ProductSummaryRow::id).getContent());
+		Map<Long, ProductImage> covers = images.findCovers(rows.map(ProductSummaryRow::id).getContent());
 
-		return rows.map(row -> new ProductSummaryResponse(row.id(), row.slug(), row.name(), row.priceMin(),
-				row.priceMax(), covers.get(row.id()), row.inStock()));
+		return rows.map(row -> {
+			ProductImage cover = covers.get(row.id());
+			return new ProductSummaryResponse(row.id(), row.slug(), row.name(), row.priceMin(), row.priceMax(),
+					cover == null ? null : ProductImageResponse.from(cover), row.inStock());
+		});
 	}
 
 	/** 商品詳細頁。找不到或沒上架都回 404，不透露「這個商品存在但沒上架」。 */
@@ -64,18 +66,6 @@ public class ProductService {
 
 		return new ProductDetailResponse(product.getId(), product.getSlug(), product.getName(),
 				product.getDescription(), productImages, variants);
-	}
-
-	/** 每個商品取排序第一的圖片當封面。查詢結果已依商品、sortOrder 排好，所以第一次遇到的就是封面。 */
-	private Map<Long, ProductImageResponse> findCovers(List<Long> productIds) {
-		if (productIds.isEmpty()) {
-			return Map.of();
-		}
-		Map<Long, ProductImageResponse> covers = new HashMap<>();
-		for (ProductImage image : images.findByProductIdsOrdered(productIds)) {
-			covers.putIfAbsent(image.getProduct().getId(), ProductImageResponse.from(image));
-		}
-		return covers;
 	}
 
 	/**
