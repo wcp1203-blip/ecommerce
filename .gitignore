@@ -23,3 +23,23 @@ Thumbs.db
 
 # API 文件預覽（cd api && npx @redocly/cli build-docs 產生）
 api/api-docs.html
+
+# Terraform（#106）：provider 快取、state、填了真實值的變數檔都不能 commit
+# state 放在 R2（infra/terraform/staging/backend.tf），本機不應該有 .tfstate
+.terraform/
+*.tfstate
+*.tfstate.*
+*.tfvars
+!*.tfvars.example
+*.tfplan
+crash.log
+crash.*.log
+override.tf
+override.tf.json
+*_override.tf
+*_override.tf.json
+
+# Kubernetes 連線設定（#108 從 VPS 抓回來）：裡面有叢集管理員憑證
+kubeconfig
+*.kubeconfig
+.kube/
