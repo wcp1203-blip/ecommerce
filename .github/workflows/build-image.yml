@@ -1,0 +1,124 @@
+# 後端映像檔（#109）：build → Trivy 掃描 → 推到 GHCR。
+#   PR 改到 backend/**：只 build＋掃描，確認 Dockerfile 沒壞、沒有新的高風險漏洞，不推送
+#   合併到 main：build＋掃描，通過才推到 ghcr.io/<帳號>/ecommerce-backend:sha-<短 commit>
+#                掃描結果上傳到 Security → Code scanning，和 CodeQL 放在一起
+#
+# 不用 latest tag：每個 image 都對得上一個 commit，Argo CD（#112）要回到上一版也很明確。
+# 有 paths 過濾，沒改到後端的 PR 不會跑，所以「不要」設成必要檢查。
+name: 後端映像檔
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - backend/**
+      - .github/workflows/build-image.yml
+  pull_request:
+    paths:
+      - backend/**
+      - .github/workflows/build-image.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: build-image-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  IMAGE: ghcr.io/${{ github.repository_owner }}/ecommerce-backend
+  # 用固定版本＋digest 的官方映像，不用 trivy-action，避免上游 tag 被竄改時跟著中毒
+  TRIVY_IMAGE: aquasec/trivy:0.77.0@sha256:6c905f47039ccead7e05e9c452b9a880e02d5a410d7eb6b70fa71fd9f7f54a36
+  # 只有 main（push 或手動觸發）才推送、上傳掃描結果
+  PUBLISH: ${{ github.event_name != 'pull_request' && github.ref == 'refs/heads/main' }}
+
+jobs:
+  image:
+    name: build＋Trivy 掃描
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      packages: write # 推到 GHCR
+      security-events: write # 上傳 SARIF
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: docker/setup-buildx-action@v3
+
+      # tag：sha-<7 碼 commit>；label 會自動帶上 repo 網址，GHCR 頁面就連得回這個 repo
+      - id: meta
+        uses: docker/metadata-action@v5
+        with:
+          images: ${{ env.IMAGE }}
+          tags: type=sha,prefix=sha-,format=short
+
+      # 先 build 到本機（load），掃描通過才推送
+      - name: build
+        uses: docker/build-push-action@v6
+        with:
+          context: backend
+          load: true
+          push: false
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+      # 兩次掃描共用漏洞資料庫，第二次不用重新下載
+      - name: Trivy 掃描（產生報告）
+        run: |
+          mkdir -p "$RUNNER_TEMP/trivy"
+          docker run --rm \
+            -v /var/run/docker.sock:/var/run/docker.sock \
+            -v "$RUNNER_TEMP/trivy:/root/.cache/trivy" \
+            -v "$PWD:/out" \
+            "$TRIVY_IMAGE" image \
+            --scanners vuln --severity CRITICAL,HIGH --ignore-unfixed \
+            --format sarif --output /out/trivy.sarif \
+            "$IMAGE_REF"
+        env:
+          IMAGE_REF: ${{ env.IMAGE }}:${{ steps.meta.outputs.version }}
+
+      - name: 上傳到 Code scanning
+        if: env.PUBLISH == 'true'
+        uses: github/codeql-action/upload-sarif@v4
+        with:
+          sarif_file: trivy.sarif
+          category: trivy-backend-image
+
+      # 有「已經有修補版本」的 CRITICAL 或 HIGH 漏洞就失敗，不推送。
+      # 還沒有修補的漏洞（--ignore-unfixed）不擋，因為升級也解決不了，只會讓 CI 一直紅。
+      - name: Trivy 把關
+        run: |
+          docker run --rm \
+            -v /var/run/docker.sock:/var/run/docker.sock \
+            -v "$RUNNER_TEMP/trivy:/root/.cache/trivy" \
+            "$TRIVY_IMAGE" image --skip-db-update \
+            --scanners vuln --severity CRITICAL,HIGH --ignore-unfixed \
+            --exit-code 1 \
+            "$IMAGE_REF"
+        env:
+          IMAGE_REF: ${{ env.IMAGE }}:${{ steps.meta.outputs.version }}
+
+      - name: 登入 GHCR
+        if: env.PUBLISH == 'true'
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: 推送
+        if: env.PUBLISH == 'true'
+        env:
+          IMAGE_REF: ${{ env.IMAGE }}:${{ steps.meta.outputs.version }}
+        run: |
+          docker push "$IMAGE_REF"
+          digest=$(docker inspect --format '{{index .RepoDigests 0}}' "$IMAGE_REF")
+          {
+            echo "### 已推送"
+            echo "- tag：\`$IMAGE_REF\`"
+            echo "- digest：\`$digest\`"
+          } >> "$GITHUB_STEP_SUMMARY"
