@@ -146,6 +146,7 @@ paths:
           schema: { type: string, maxLength: 100 }
         - name: sort
           in: query
+          description: 價格排序都依 `priceMin`（最低價）；價格相同時新上架的在前
           schema:
             type: string
             enum: [newest, price_asc, price_desc]
@@ -444,6 +445,7 @@ paths:
       tags: [Admin Products]
       operationId: adminListProducts
       summary: 商品列表（含草稿、封存）
+      description: 最近修改的在前。還沒有規格的商品也會列出（`variantCount` = 0）。
       parameters:
         - name: q
           in: query
