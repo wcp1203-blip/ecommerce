@@ -8,6 +8,10 @@
   REMINDER_ISSUE       必要。接收留言的 issue 編號
   DISCORD_WEBHOOK_URL  選用。沒設就只留言到 GitHub
   FORCE                選用。設成 true 就不管「每 3 天」直接跑（手動觸發用）
+
+「每 3 天」怎麼判斷：看 issue 上一則提醒是哪一天（台灣時間）留的，滿 3 天才再留。
+GitHub 的排程常常延遲好幾個小時，甚至跨過台灣的午夜，
+所以不能用「今天是第幾天」來算，否則會重複發或漏發。
   DRY_RUN              選用。設成 true 只印出內容，不留言也不送 Discord
 """
 
@@ -15,7 +19,7 @@ import json
 import os
 import sys
 import urllib.request
-from datetime import date, datetime, timedelta, timezone
+from datetime import datetime, timedelta, timezone
 
 # 「負責：X」標籤 → GitHub 帳號。None 代表這個人還不在 repo 裡，只寫名字、無法通知。
 PEOPLE = {
@@ -31,6 +35,7 @@ STALE_DAYS = 7  # issue 超過幾天沒更新算「太久沒動」
 REVIEW_WAIT_DAYS = 2  # PR 等 review 超過幾天要提醒
 EVERY_N_DAYS = 3
 TAIPEI = timezone(timedelta(hours=8))
+TITLE = "## 📋 進度提醒"  # 每則提醒的第一行，用來找出上一則提醒
 
 API = "https://api.github.com"
 
@@ -137,7 +142,7 @@ def build_report(repo, token, now):
         waiting_prs.append(f"#{pr['number']} {pr['title']}（{who}，開了 {waited} 天）")
 
     # ---- GitHub 留言 ----
-    lines = [f"## 📋 進度提醒 {today:%Y/%m/%d}", ""]
+    lines = [f"{TITLE} {today:%Y/%m/%d}", ""]
     if current_due:
         lines.append(f"目前這一期的截止日是 **{current_due:%m/%d}**（還有 {(current_due - today).days} 天）。")
         lines.append("")
@@ -173,19 +178,39 @@ def build_report(repo, token, now):
     return "\n".join(lines), summary, today
 
 
+def last_reminder_date(repo, token, issue_number):
+    """上一則自動提醒是哪一天（台灣時間）留的；還沒留過就回傳 None。"""
+    comments = get_all(f"/repos/{repo}/issues/{issue_number}/comments", token)
+    dates = [
+        parse_time(c["created_at"]).astimezone(TAIPEI).date()
+        for c in comments
+        if c["user"]["type"] == "Bot" and c["body"].startswith(TITLE)
+    ]
+    return max(dates, default=None)
+
+
+def is_due(today, last):
+    """距離上一則提醒滿 EVERY_N_DAYS 天（或從來沒提醒過）才要提醒。"""
+    return last is None or (today - last).days >= EVERY_N_DAYS
+
+
 def main():
     now = datetime.now(timezone.utc)
     force = os.environ.get("FORCE", "").lower() == "true"
     dry_run = os.environ.get("DRY_RUN", "").lower() == "true"
 
-    # 排程每天跑，這裡用「從 1970-01-01 算起第幾天」除以 3，確保剛好每 3 天一次（跨月也不會亂掉）
-    days = (now.astimezone(TAIPEI).date() - date(1970, 1, 1)).days
-    if not force and days % EVERY_N_DAYS != 0:
-        print(f"今天不是提醒日（{days} % {EVERY_N_DAYS} = {days % EVERY_N_DAYS}），跳過。")
-        return
-
     repo = env("GITHUB_REPOSITORY")
     token = env("GITHUB_TOKEN")
+
+    # 排程每天跑，由這裡決定今天要不要提醒（原因見檔案開頭）
+    if not force:
+        today = now.astimezone(TAIPEI).date()
+        last = last_reminder_date(repo, token, int(env("REMINDER_ISSUE")))
+        if not is_due(today, last):
+            print(f"上一則提醒是 {last}，還不到 {EVERY_N_DAYS} 天，跳過。")
+            return
+        print(f"上一則提醒是 {last}，今天 {today} 要提醒。")
+
     body, summary, today = build_report(repo, token, now)
     print(body)
 
