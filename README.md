@@ -93,6 +93,8 @@ cd backend
 
 Windows 的 cmd 或 PowerShell 請改用 `mvnw.cmd spring-boot:run`。
 
+前端呼叫 API 一律用同網域的 `/api/...`，Next.js 會轉給後端（`/api/products` → `http://localhost:8080/products`），不要在前端寫死 `localhost:8080`。後端不在 8080 時，啟動前端前設環境變數 `BACKEND_URL`（例如 `BACKEND_URL=http://localhost:8081 npm run dev`）。部署時 `BACKEND_URL` 要在 **build 階段**就設好。
+
 ## 檢查與建置
 
 ```bash

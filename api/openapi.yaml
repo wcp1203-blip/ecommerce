@@ -15,6 +15,9 @@ info:
       （`application/problem+json`，見 `Problem` schema）。前端判斷錯誤種類時看 `code`，不要看 `detail` 文字。
     - 分頁參數用 `page`（從 0 開始）與 `size`，回應格式是 Spring Data 的 `PagedModel`（`content` + `page`）。
 
+    - 前端一律呼叫同網域的 `/api/...`（例如 `/api/products`），Next.js 會轉給後端的 `/products`（#62）。
+      後端本身的路徑沒有 `/api` 前綴。
+
     ## 登入與 CSRF
     - 登入後 JWT 放在 httpOnly cookie `access_token`（#13），前端不會也不需要讀到它。
       前端呼叫 API 時要帶 `credentials: "include"`。
