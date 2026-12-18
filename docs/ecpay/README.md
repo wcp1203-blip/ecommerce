@@ -308,25 +308,17 @@ sequenceDiagram
 
 ## 待決定與待修改
 
-### 要決定
+讀文件找出、和目前規劃不一致的地方，已在 2026-12-18 開成 issue 或留言在原本的 issue：
 
-| 項目 | 誰決定 | 影響 |
+| 項目 | Issue | 負責 |
 |---|---|---|
-| 物流用 **B2C 還是 C2C** | shy＋張（申請商家時，#1、#2） | 開放哪些超商、`LogisticsSubType`、出貨流程 |
-| 單筆訂單超過 **20,000 元**怎麼辦 | shy | 超商取貨上限 2 萬；要擋結帳或改宅配 |
-| 發票**預設載具** | 張 | 建議綠界會員載具（`CarrierType=1`），結帳頁可改手機條碼、捐贈、統編 |
-
-### 要改的地方
-
-| 位置 | 現況 | 要改成 | 負責 |
-|---|---|---|---|
-| `openapi.yaml` `CvsStore` | `name`、`address` 必填 | 7-ELEVEN 不回傳，要改成選填，或另外用「取得門市清單」API 補 | 甫 |
-| `openapi.yaml` 開頭說明 | 「綠界回呼一律驗 CheckMacValue」 | 註明 `cvs-map-reply` **沒有簽章**，門市資料當使用者輸入 | 張 |
-| `openapi.yaml` `/ecpay/payment/notify` | 處理步驟沒提 `SimulatePaid` | 加上「`SimulatePaid=1` 不改訂單」 | 張 |
-| `ShippingMethod` 的 `CVS_OK` | 一律開放 | 若選 B2C，OK 超商不支援 | 甫 |
-| 結帳表單（#73）與建立訂單 API（#17） | 收件人姓名、手機沒有格式限制 | 姓名 **4～10 字元（中文 2～5 字）不含數字符號**、手機 **09 開頭 10 碼** | 甫＋shy |
-| 結帳表單與 API | 沒有發票欄位 | 加上載具類型、手機條碼、捐贈碼、統編 | 甫＋shy＋張 |
-| `orders.order_no` 的註解 | 寫「也當綠界 MerchantTradeNo」 | 付款失敗重付要用新編號，以 `payments.merchant_trade_no` 為準 | 甫（下次改 migration 時順便） |
-| `invoices` 資料表（#75） | 還沒建 | 至少要有 `relate_number`、`invoice_no`、`invoice_date`、`random_number`、載具／捐贈／統編欄位、狀態（開立、作廢）、折讓紀錄 | 甫 |
-| 環境變數（#72） | 只有一組綠界金鑰 | 金流、物流、發票**各一組** MerchantID／HashKey／HashIV，共 9 個 | 潘 |
-| Cloudflare WAF（#84） | | 不能用 IP 白名單擋綠界；`/ecpay/**` 不能開 bot 挑戰；綠界建議回呼網址**不要經過 CDN** | 潘＋張 |
+| 物流用 **B2C 還是 C2C**（B2C 沒有 OK 超商、要先測標），以及單筆超過 **20,000 元**怎麼辦 | #149 | shy＋張 |
+| `CvsStore` 的門市名稱、地址改選填（7-ELEVEN 地圖不回傳） | #144 | 甫 |
+| openapi.yaml 補上綠界回呼的驗證規則：`cvs-map-reply` **沒有簽章**、付款通知要判斷 `SimulatePaid` | #145 | 張 |
+| 收件人姓名 **4～10 字元（中文 2～5 字）**、手機 **09 開頭 10 碼** | #146 | 甫＋shy |
+| 結帳加發票選項：載具、捐贈碼、統編 | #147 | 甫＋shy＋張 |
+| 重新付款要用新的 `MerchantTradeNo`（每次付款一筆 `payments`） | #148 | 甫 |
+| `invoices` 資料表的欄位 | #75（已留言） | 甫 |
+| 金流、物流、發票**各一組**金鑰，共 9 個環境變數 | #72（已留言） | 潘 |
+| Cloudflare：不能用 IP 白名單、`/ecpay/**` 不能開挑戰、回呼建議不經 CDN | #84（已留言） | 潘＋張 |
+| 發票**預設載具**：建議綠界會員載具（`CarrierType=1`） | #147 | 張 |
