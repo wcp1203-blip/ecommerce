@@ -53,8 +53,8 @@ CheckMacValue 的步驟（[金流](https://developers.ecpay.com.tw/2902/)、[物
 | 服務 | 測試網域 | 測試 MerchantID | 備註 |
 |---|---|---|---|
 | 金流 | `payment-stage.ecpay.com.tw` | `3002607` | 有模擬 3D 驗證 |
-| 物流 B2C | `logistics-stage.ecpay.com.tw` | `2000132` | |
-| 物流 C2C | `logistics-stage.ecpay.com.tw` | `2000933` | |
+| 物流 C2C（我們用這個） | `logistics-stage.ecpay.com.tw` | `2000933` | |
+| 物流 B2C | `logistics-stage.ecpay.com.tw` | `2000132` | 不用 |
 | 發票 | `einvoice-stage.ecpay.com.tw` | `2000132` | |
 
 正式環境把網域的 `-stage` 拿掉，並換成正式金鑰（綠界廠商後台 → 系統設定 → 系統介接設定）。
@@ -184,7 +184,7 @@ sequenceDiagram
 
 來源：[門市電子地圖](https://developers.ecpay.com.tw/8795/)、[門市訂單建立](https://developers.ecpay.com.tw/8809/)、[物流狀態通知](https://developers.ecpay.com.tw/7420/)、[出貨注意事項](https://developers.ecpay.com.tw/7444/)、[常見技術 FAQ](https://developers.ecpay.com.tw/62208/)
 
-### B2C 和 C2C 的差別（⚠️ 需要決定）
+### B2C 和 C2C 的差別（✅ 已決定用 C2C，#149）
 
 | | B2C（大宗寄倉） | C2C（店到店） |
 |---|---|---|
@@ -193,7 +193,7 @@ sequenceDiagram
 | 支援超商 | 7-ELEVEN、全家、萊爾富（**沒有 OK**） | 7-ELEVEN、全家、萊爾富、OK |
 | 未取件 | 退回物流中心 | 退回寄件門市，**寄件人要帶身分證領回**（所以寄件人不能填公司名） |
 
-小店、量少的話 C2C 比較實際。這要 shy 和綠界商家申請時一起決定（#1、#2），會影響 `LogisticsSubType` 和我們開放哪些超商。
+**決定用 C2C**（2026-12-18，#149）：四家超商都開放，物流子類型用右欄，測試特店 `2000933`。寄件人要填真實姓名，申請綠界商家時要開通 C2C 店到店（#1、#2）。
 
 ### 子類型對照
 
@@ -312,7 +312,7 @@ sequenceDiagram
 
 | 項目 | Issue | 負責 |
 |---|---|---|
-| 物流用 **B2C 還是 C2C**（B2C 沒有 OK 超商、要先測標），以及單筆超過 **20,000 元**怎麼辦 | #149 | shy＋張 |
+| ~~物流用 B2C 還是 C2C~~ → **已決定 C2C**；單筆超過 **20,000 元**怎麼辦還沒決定 | #149 | shy＋張 |
 | `CvsStore` 的門市名稱、地址改選填（7-ELEVEN 地圖不回傳） | #144 | 甫 |
 | openapi.yaml 補上綠界回呼的驗證規則：`cvs-map-reply` **沒有簽章**、付款通知要判斷 `SimulatePaid` | #145 | 張 |
 | 收件人姓名 **4～10 字元（中文 2～5 字）**、手機 **09 開頭 10 碼** | #146 | 甫＋shy |
