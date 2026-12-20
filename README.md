@@ -145,6 +145,17 @@ cd api && npx @redocly/cli@2.72.1 build-docs -o api-docs.html
 docker run --rm -v "$PWD:/repo" ghcr.io/gitleaks/gitleaks:v8.21.2 git /repo --redact --verbose
 ```
 
+## 權限與安全（Spring Security）
+
+規則在 [`SecurityConfig.java`](backend/src/main/java/com/ecommerce/security/SecurityConfig.java)，以 `api/openapi.yaml` 為準：
+
+- **預設全部要登入。** 只有 openapi.yaml 標 `security: []` 的 API 是公開的（註冊、登入、登出、商品、運送方式、綠界回呼）。新增公開 API 要同時改 openapi.yaml 和 `SecurityConfig`，並請張 review。
+- **後台 API 一律放在 `/admin/**` 底下**，自動限 `ADMIN` 角色。
+- 會改資料的請求要帶 CSRF：前端從 cookie `XSRF-TOKEN` 讀值，放進 header `X-XSRF-TOKEN`（#54 的 API 呼叫層會統一處理）。
+- 被擋時回 Problem 格式：沒登入 401 `UNAUTHENTICATED`，沒權限或 CSRF 錯誤 403 `FORBIDDEN`。
+- 不開 CORS，前端透過 `/api` 轉址走同網域（#62）。
+- cookie 一律加 `Secure`。本機用 **Safari** 測試時 Safari 不會存，啟動後端時加 `SECURE_COOKIES=false`；部署環境不要設。
+
 ## 開發流程
 
 - 任務都在 [Issues](https://github.com/wcp1203-blip/ecommerce/issues)，依週次分在各個 milestone。
