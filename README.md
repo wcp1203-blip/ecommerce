@@ -16,22 +16,42 @@ PostgreSQL 和 Redis 混搭，依資料的性質分開存：
 
 ```
 Spring Boot 後端
-├── PostgreSQL（主資料庫）：訂單、付款、商品、庫存、會員、出貨
-└── Redis（快取）：登入狀態、購物車、熱門排行
+├── PostgreSQL（主資料庫，雲端用 Neon）：訂單、付款、購物車、商品、庫存、會員、出貨
+└── Redis（快取）：登入狀態、熱門排行
 ```
 
 | 存在哪裡 | 資料 | 原因 |
 |---|---|---|
 | PostgreSQL | 訂單、付款、商品、庫存、會員、出貨 | 牽涉金錢和庫存，需要 transaction，不能遺失 |
+| PostgreSQL | 購物車（#10） | 結帳時要和商品、庫存一起讀；客人放了很久的購物車不該因為快取清掉就消失 |
 | Redis | 登入狀態（Spring Session，#13） | 登出、停權可以馬上失效 |
-| Redis | 購物車（#10） | 讀寫頻繁，可以設過期時間 |
 | Redis | 熱門排行（#41） | Sorted Set 內建排名 |
 
 規則：
 
 - **價格和庫存一律以 PostgreSQL 為準。** 結帳時從 PostgreSQL 重新讀取，不信任 Redis 或前端送來的資料。
-- Redis 只放可以重建、或遺失也能接受的資料，例如購物車掉了客人重新加入、排行可以從 `order_items` 重算。
+- Redis 只放可以重建、或遺失也能接受的資料，例如登入狀態掉了客人重新登入、排行可以從 `order_items` 重算。
 - Redis 還沒加進 `compose.yaml`，在 #40 處理。
+
+### 雲端資料庫（Neon）
+
+本機開發用 Docker 的 Postgres（見下方「本機啟動」）；部署後的資料庫用 [Neon](https://neon.tech)（PostgreSQL 18，地區新加坡）。
+
+- 一個 Neon 專案分兩個 branch（Neon 的資料庫分支，不是 git 分支）：
+  - `production`：正式站
+  - `staging`：測試站，從 production 分出來，測試資料不會影響正式站
+- 後端讀三個環境變數連線，沒設時連本機 Docker（見 `application.properties`）：
+
+  | 變數 | 範例 |
+  |---|---|
+  | `DB_URL` | `jdbc:postgresql://<Neon 主機>/neondb?sslmode=require` |
+  | `DB_USERNAME` | `neondb_owner` |
+  | `DB_PASSWORD` | 由甫提供，不放 git |
+
+- 用 Neon 的**直接連線**網址，不要選 `-pooler`：Flyway 執行 migration 時需要固定一條連線。
+- 資料表一樣由 Flyway 建立，後端第一次連上 Neon 時會自動跑完所有 migration。
+- **平常開發和測試不要連 Neon**，用本機 Docker：Neon 目前是免費方案，運算時間有限。
+- Neon 和資料表由甫管理，需要連線資訊或新欄位請找甫（新欄位開 issue）。
 
 ## 需要的工具
 
