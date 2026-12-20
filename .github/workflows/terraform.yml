@@ -1,0 +1,164 @@
+# Terraform（#106）：基礎設施的改動都要經過 PR。
+#   PR 改到 infra/terraform/**：格式、語法、tflint、trivy 設定掃描，再把 terraform plan 貼到 PR 留言
+#   合併後要套用：Actions → Terraform → Run workflow（只能從 main 跑，要在 staging 環境核准）
+#
+# 有 paths 過濾，沒改到 Terraform 的 PR 不會跑，所以「不要」把這裡的檢查設成必要檢查，否則 PR 會一直卡在等待中。
+#
+# 需要的 GitHub Secrets（還沒設的話，檢查照跑、plan 會略過）：
+#   CLOUDFLARE_API_TOKEN   Cloudflare token，只給這個 zone 的 DNS、Zone Settings、Firewall
+#   R2_ACCESS_KEY_ID       R2 API token，只給 ecommerce-tfstate bucket 讀寫
+#   R2_SECRET_ACCESS_KEY
+#   R2_ACCOUNT_ID          Cloudflare 帳號 ID，用來組 R2 的網址
+name: Terraform
+
+on:
+  pull_request:
+    paths:
+      - infra/terraform/**
+      - .github/workflows/terraform.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# plan 和 apply 共用 state，一次只跑一個，不取消正在跑的（中途取消 apply 會留下鎖）
+concurrency:
+  group: terraform-staging
+  cancel-in-progress: false
+
+env:
+  TF_IN_AUTOMATION: "true"
+  TF_INPUT: "false"
+  # 工具都用固定版本＋digest 的官方映像，避免上游被竄改時跟著中毒
+  TFLINT_IMAGE: ghcr.io/terraform-linters/tflint:v0.66.0@sha256:65b9944a9274c4989492c1d79998c2801664bf8a55fddb4bd3a9e6d73a006ddc
+  TRIVY_IMAGE: aquasec/trivy:0.77.0@sha256:6c905f47039ccead7e05e9c452b9a880e02d5a410d7eb6b70fa71fd9f7f54a36
+
+jobs:
+  check:
+    name: Terraform 檢查
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v5
+      - uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: 1.17.3
+          terraform_wrapper: false
+      - name: 格式
+        run: terraform fmt -check -recursive -diff infra/terraform
+      - name: 語法
+        working-directory: infra/terraform/staging
+        run: |
+          terraform init -backend=false
+          terraform validate
+      - name: tflint
+        run: >-
+          docker run --rm -v "$PWD/infra/terraform:/w" -w /w "$TFLINT_IMAGE"
+          --recursive --config /w/.tflint.hcl
+      - name: trivy 設定掃描
+        run: >-
+          docker run --rm -v "$PWD/infra/terraform:/w" "$TRIVY_IMAGE"
+          config --exit-code 1 --severity HIGH,CRITICAL /w
+
+  plan:
+    name: Terraform plan
+    if: github.event_name == 'pull_request'
+    needs: check
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      pull-requests: write
+    defaults:
+      run:
+        working-directory: infra/terraform/staging
+    env:
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+      AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+      AWS_ENDPOINT_URL_S3: https://${{ secrets.R2_ACCOUNT_ID }}.r2.cloudflarestorage.com
+    steps:
+      # 先 checkout：這個 job 預設在 infra/terraform/staging 執行，目錄要先存在
+      - uses: actions/checkout@v5
+      # fork 和 Dependabot 的 PR 拿不到 secrets；secrets 還沒設定時也一樣，這時只做上面的檢查
+      - name: 確認有 secrets
+        id: secrets
+        run: |
+          if [ -n "$CLOUDFLARE_API_TOKEN" ] && [ -n "$AWS_ACCESS_KEY_ID" ]; then
+            echo "ok=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "::notice::沒有 Terraform 需要的 secrets，略過 plan"
+          fi
+      - uses: hashicorp/setup-terraform@v3
+        if: steps.secrets.outputs.ok
+        with:
+          terraform_version: 1.17.3
+          terraform_wrapper: false
+      - name: plan
+        id: plan
+        if: steps.secrets.outputs.ok
+        run: |
+          terraform init
+          set +e
+          terraform plan -no-color -lock-timeout=2m > plan.txt 2>&1
+          echo "exitcode=$?" >> "$GITHUB_OUTPUT"
+          cat plan.txt
+      - name: 貼到 PR 留言
+        if: steps.secrets.outputs.ok
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ github.event.pull_request.number }}
+          RESULT: ${{ steps.plan.outputs.exitcode == '0' && '✅ 成功' || '❌ 失敗' }}
+        run: |
+          marker='<!-- terraform-plan:staging -->'
+          {
+            echo "$marker"
+            echo "### Terraform plan（staging）：$RESULT"
+            echo "commit ${GITHUB_SHA::7}，[執行紀錄]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID)"
+            echo
+            echo '<details><summary>展開 plan</summary>'
+            echo
+            echo '```'
+            # 留言上限 65536 字，太長就截斷，完整內容看執行紀錄
+            head -c 60000 plan.txt
+            echo '```'
+            echo '</details>'
+          } > comment.md
+          # 同一個 PR 只留一則，之後推新 commit 就更新那一則
+          id=$(gh api "repos/$GITHUB_REPOSITORY/issues/$PR/comments" --paginate \
+            --jq "map(select(.body | startswith(\"$marker\"))) | .[0].id // empty")
+          if [ -n "$id" ]; then
+            gh api -X PATCH "repos/$GITHUB_REPOSITORY/issues/comments/$id" -F body=@comment.md > /dev/null
+          else
+            gh pr comment "$PR" --body-file comment.md
+          fi
+      - name: plan 失敗就讓 job 失敗
+        if: steps.secrets.outputs.ok && steps.plan.outputs.exitcode != '0'
+        run: exit 1
+
+  apply:
+    name: Terraform apply
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
+    needs: check
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    # 在 Settings → Environments → staging 設定 Required reviewers，apply 前會停下來等人核准
+    environment: staging
+    defaults:
+      run:
+        working-directory: infra/terraform/staging
+    env:
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+      AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+      AWS_ENDPOINT_URL_S3: https://${{ secrets.R2_ACCOUNT_ID }}.r2.cloudflarestorage.com
+    steps:
+      - uses: actions/checkout@v5
+      - uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: 1.17.3
+          terraform_wrapper: false
+      - run: terraform init
+      # 先存成 plan 檔再 apply，套用的內容和印出來的 plan 一定相同
+      - run: terraform plan -no-color -lock-timeout=2m -out=staging.tfplan
+      - run: terraform apply -no-color -lock-timeout=2m staging.tfplan
