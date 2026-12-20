@@ -30,3 +30,24 @@ services:
         sync: false
       - key: DB_PASSWORD
         sync: false
+      # 綠界「測試」環境的金鑰（#72）。金流、物流、電子發票各有一組，不能共用；正式金鑰絕對不要填在 staging（#85）
+      # 值從綠界公開的測試介接資訊頁複製，在 Render 網頁上填
+      # 物流用 C2C 店到店（#149），要填 C2C 的測試特店 2000933，不是 B2C 的那組
+      - key: ECPAY_PAYMENT_MERCHANT_ID
+        sync: false
+      - key: ECPAY_PAYMENT_HASH_KEY
+        sync: false
+      - key: ECPAY_PAYMENT_HASH_IV
+        sync: false
+      - key: ECPAY_LOGISTICS_MERCHANT_ID
+        sync: false
+      - key: ECPAY_LOGISTICS_HASH_KEY
+        sync: false
+      - key: ECPAY_LOGISTICS_HASH_IV
+        sync: false
+      - key: ECPAY_INVOICE_MERCHANT_ID
+        sync: false
+      - key: ECPAY_INVOICE_HASH_KEY
+        sync: false
+      - key: ECPAY_INVOICE_HASH_IV
+        sync: false
