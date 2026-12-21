@@ -176,6 +176,11 @@ docker run --rm -v "$PWD:/repo" ghcr.io/gitleaks/gitleaks:v8.21.2 git /repo --re
 - 會改資料的請求要帶 CSRF：前端從 cookie `XSRF-TOKEN` 讀值，放進 header `X-XSRF-TOKEN`（#54 的 API 呼叫層會統一處理）。
 - 被擋時回 Problem 格式：沒登入 401 `UNAUTHENTICATED`，沒權限或 CSRF 錯誤 403 `FORBIDDEN`。
 - **登入用 server 端 session**（#46）：cookie `SESSION` 只放隨機 ID，登入狀態存在 Redis（Spring Session，#40）。不用 JWT：登出、停權要能馬上生效。
+  閒置 2 小時自動登出（環境變數 `SESSION_TIMEOUT`）。#40 還沒合併前 session 存在後端記憶體，後端重開要重新登入。
+- **ADMIN 帳號沒有 API 可以建立**（#138）：先用一般流程註冊，再由甫在資料庫改角色。改完要重新登入才會生效：
+  ```sql
+  UPDATE users SET role = 'ADMIN' WHERE lower(email) = lower('admin@example.com');
+  ```
 - 不開 CORS，前端透過 `/api` 轉址走同網域（#62）。
 - cookie 一律加 `Secure`。本機用 **Safari** 測試時 Safari 不會存，啟動後端時加 `SECURE_COOKIES=false`；部署環境不要設。
 

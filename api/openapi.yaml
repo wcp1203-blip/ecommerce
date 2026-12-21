@@ -72,7 +72,9 @@ paths:
       tags: [Auth]
       operationId: register
       summary: 註冊會員
-      description: 註冊成功後直接視為已登入（回應會帶 `Set-Cookie`）。
+      description: |
+        註冊成功後直接視為已登入（回應會帶 `Set-Cookie`）。
+        新會員一律是 `CUSTOMER`：請求裡帶 `role` 會被忽略，ADMIN 只能在資料庫手動指定（#138）。
       security: []
       requestBody:
         required: true
@@ -1147,7 +1149,9 @@ components:
           type: string
           minLength: 8
           maxLength: 72
-          description: 8–72 字元（72 是 bcrypt 上限）
+          description: |
+            8–72 字元，而且 UTF-8 不能超過 **72 bytes**（bcrypt 的上限）：英數字最多 72 個，中文字約 24 個。
+            前後空白會保留（密碼的一部分）；email、name、phone 的前後空白會被去掉。
         name: { type: string, minLength: 1, maxLength: 50 }
         phone: { $ref: '#/components/schemas/MobilePhone' }
     LoginRequest:
