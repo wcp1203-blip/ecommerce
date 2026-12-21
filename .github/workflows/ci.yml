@@ -1,4 +1,4 @@
-# 每個 PR 和推到 main 都跑：API 規格檢查、前端 lint＋build、後端測試。
+# 每個 PR 和推到 main 都跑：API 規格檢查、前端 lint＋測試＋build、後端測試。
 # 三個 job 每次都跑（不用 paths 過濾），之後 #53 設成必要檢查時才不會卡在「等待中」。
 name: CI
 
@@ -47,6 +47,10 @@ jobs:
           cache-dependency-path: frontend/package-lock.json
       - run: npm ci
       - run: npm run lint
+      # 前端單元測試（vitest）。--if-present：package.json 還沒有 test 指令時直接跳過，
+      # 等 #103／#161 加上 vitest 後就會自動開始跑，不用再改這裡。
+      # job 名稱不改成「lint＋test＋build」，因為它是 main 的必要檢查，改名會讓所有 PR 卡住。
+      - run: npm run test --if-present
       - run: npm run build
 
   backend:
