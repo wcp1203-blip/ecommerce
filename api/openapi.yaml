@@ -95,6 +95,9 @@ paths:
           content:
             application/problem+json:
               schema: { $ref: '#/components/schemas/Problem' }
+        '429':
+          $ref: '#/components/responses/RateLimited'
+          description: 同一個 IP 註冊太多次（不論成功或失敗都算，防止大量試 Email 或灌假帳號，#140）
 
   /auth/login:
     post:
@@ -121,6 +124,11 @@ paths:
           content:
             application/problem+json:
               schema: { $ref: '#/components/schemas/Problem' }
+        '429':
+          $ref: '#/components/responses/RateLimited'
+          description: |
+            登入失敗太多次（#58）：同一個 IP，或同一個 Email（不論從哪個 IP）。
+            被限制期間**密碼正確也一樣回 429**，等 `Retry-After` 秒後再試。成功登入會把該 Email 的失敗次數歸零。
 
   /auth/logout:
     post:
@@ -1019,6 +1027,15 @@ components:
       content:
         application/problem+json:
           schema: { $ref: '#/components/schemas/Problem' }
+    RateLimited:
+      description: 太多次請求（`code` = `RATE_LIMITED`）。`Retry-After` 是幾秒後可以再試，前端可以顯示「請 N 分鐘後再試」。
+      headers:
+        Retry-After:
+          description: 幾秒後可以再試
+          schema: { type: integer, minimum: 1 }
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/Problem' }
     InvalidOrderState:
       description: 訂單目前狀態不允許這個操作（`code` = `INVALID_ORDER_STATE`），例如已付款、已逾時
       content:
@@ -1076,6 +1093,7 @@ components:
           description: |
             機器判斷用的錯誤代碼。各 API 的代碼寫在該 API 的錯誤回應說明裡，另外所有 API 都可能回：
             - `INTERNAL_ERROR`（500）：伺服器沒有預期到的錯誤，`detail` 不含內部細節
+            - `RATE_LIMITED`（429）：太多次請求，看 `Retry-After` header（目前只有登入、註冊，之後會加到建立訂單）
             - 其他框架層錯誤用 HTTP 狀態名稱，例如 `METHOD_NOT_ALLOWED`（405）、`UNSUPPORTED_MEDIA_TYPE`（415）
           examples: [OUT_OF_STOCK]
         errors:

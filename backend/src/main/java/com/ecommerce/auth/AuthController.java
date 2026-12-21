@@ -24,6 +24,7 @@ import org.springframework.web.bind.annotation.RestController;
 
 import com.ecommerce.common.error.ApiException;
 import com.ecommerce.common.error.ErrorCode;
+import com.ecommerce.security.ratelimit.AuthRateLimits;
 import com.ecommerce.user.User;
 
 /**
@@ -46,22 +47,26 @@ class AuthController {
 
 	private final LogoutHandler logoutHandler;
 
+	private final AuthRateLimits rateLimits;
+
 	private final SecurityContextHolderStrategy contextHolder = SecurityContextHolder.getContextHolderStrategy();
 
 	AuthController(AuthService auth, AuthenticationManager authenticationManager,
 			SessionAuthenticationStrategy sessionStrategy, SecurityContextRepository securityContextRepository,
-			LogoutHandler logoutHandler) {
+			LogoutHandler logoutHandler, AuthRateLimits rateLimits) {
 		this.auth = auth;
 		this.authenticationManager = authenticationManager;
 		this.sessionStrategy = sessionStrategy;
 		this.securityContextRepository = securityContextRepository;
 		this.logoutHandler = logoutHandler;
+		this.rateLimits = rateLimits;
 	}
 
-	/** 註冊成功直接視為已登入。 */
+	/** 註冊成功直接視為已登入。同一個 IP 註冊太多次回 429（#140）。 */
 	@PostMapping("/auth/register")
 	ResponseEntity<UserResponse> register(@Valid @RequestBody RegisterRequest body, HttpServletRequest request,
 			HttpServletResponse response) {
+		rateLimits.register(request.getRemoteAddr());
 		User user = auth.register(body);
 		AuthenticatedUser principal = AuthenticatedUser.of(user);
 		signIn(UsernamePasswordAuthenticationToken.authenticated(principal, null, principal.getAuthorities()), request,
@@ -72,21 +77,31 @@ class AuthController {
 	/**
 	 * 登入。Email 不存在、密碼錯誤、密碼超過 bcrypt 上限，一律回同一個 INVALID_CREDENTIALS， 不透露是哪一個錯（避免被拿來探測哪些 Email
 	 * 有註冊）。
+	 *
+	 * <p>
+	 * 同一個 IP 或同一個 Email 失敗太多次回 429（#58）。在比對密碼之前就檢查，被限制期間密碼正確也不能登入。
 	 */
 	@PostMapping("/auth/login")
 	UserResponse login(@Valid @RequestBody LoginRequest body, HttpServletRequest request,
 			HttpServletResponse response) {
+		String ip = request.getRemoteAddr();
+		String email = User.normalizeEmail(body.email());
+		rateLimits.checkLogin(ip, email);
+
 		if (!BcryptLength.Validator.fits(body.password())) {
+			rateLimits.loginFailed(ip, email);
 			throw invalidCredentials();
 		}
 		Authentication result;
 		try {
 			result = authenticationManager
-				.authenticate(UsernamePasswordAuthenticationToken.unauthenticated(body.email().strip(), body.password()));
+				.authenticate(UsernamePasswordAuthenticationToken.unauthenticated(email, body.password()));
 		}
 		catch (BadCredentialsException ex) {
+			rateLimits.loginFailed(ip, email);
 			throw invalidCredentials();
 		}
+		rateLimits.loginSucceeded(email);
 		signIn(result, request, response);
 		AuthenticatedUser principal = (AuthenticatedUser) result.getPrincipal();
 		return UserResponse.from(auth.current(principal.id()));

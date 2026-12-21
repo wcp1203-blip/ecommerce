@@ -25,6 +25,9 @@ public enum ErrorCode {
 	OUT_OF_STOCK(HttpStatus.CONFLICT),
 	INVALID_ORDER_STATE(HttpStatus.CONFLICT),
 
+	/** 太多次請求（#58、#140），回應會帶 Retry-After header */
+	RATE_LIMITED(HttpStatus.TOO_MANY_REQUESTS),
+
 	ECPAY_ERROR(HttpStatus.BAD_GATEWAY),
 
 	/** 沒有預期到的錯誤。細節只寫進 log，不回給前端。 */
