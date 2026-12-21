@@ -33,7 +33,9 @@ import com.ecommerce.TestcontainersConfiguration;
  * 會員註冊、登入、登出、/me（#13），照 openapi.yaml 的 Auth 標籤。 用真的 PostgreSQL（Testcontainers），每個測試用不同的
  * Email，互不影響。
  */
-@SpringBootTest
+// 這裡的測試都從同一個 IP 大量註冊、登入，放寬次數限制；限制本身在 AuthRateLimitTests 測
+@SpringBootTest(properties = { "app.rate-limit.registrations-per-ip.limit=10000",
+		"app.rate-limit.login-failures-per-ip.limit=10000" })
 @AutoConfigureMockMvc
 @Import(TestcontainersConfiguration.class)
 class AuthApiTests {

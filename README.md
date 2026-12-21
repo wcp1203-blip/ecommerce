@@ -182,6 +182,17 @@ docker run --rm -v "$PWD:/repo" ghcr.io/gitleaks/gitleaks:v8.21.2 git /repo --re
   UPDATE users SET role = 'ADMIN' WHERE lower(email) = lower('admin@example.com');
   ```
 - 不開 CORS，前端透過 `/api` 轉址走同網域（#62）。
+- **次數限制**（#58、#140）：超過回 429 `RATE_LIMITED`＋`Retry-After`（秒）。設定在 `application.properties` 的 `app.rate-limit.*`。
+
+  | 規則 | 預設 | 算法 |
+  |---|---|---|
+  | 登入失敗／IP | 15 分鐘 20 次 | 只算失敗；防撞庫 |
+  | 登入失敗／Email | 15 分鐘 10 次 | 只算失敗，登入成功歸零；被擋期間密碼對也不能登入 |
+  | 註冊／IP | 1 小時 10 次 | 成功、失敗都算；防大量試 Email、灌假帳號 |
+
+  計數存在後端記憶體（重開歸零、多台各算各的），#40 之後可改存 Redis。
+  其他 API 要加限制時，照 `AuthRateLimits` 的寫法建一個 `RateLimiter`，在 Controller 開頭呼叫 `acquire(key)`（例如建立訂單用會員 id，#137）。
+  IP 一律用 `request.getRemoteAddr()`，**不要自己讀 `X-Forwarded-For`**（可以偽造）；proxy 的處理在 `server.forward-headers-strategy`。
 - cookie 一律加 `Secure`。本機用 **Safari** 測試時 Safari 不會存，啟動後端時加 `SECURE_COOKIES=false`；部署環境不要設。
 
 ## 開發流程
