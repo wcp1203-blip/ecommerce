@@ -16,6 +16,7 @@ export interface paths {
         /**
          * 註冊會員
          * @description 註冊成功後直接視為已登入（回應會帶 `Set-Cookie`）。
+         *     新會員一律是 `CUSTOMER`：請求裡帶 `role` 會被忽略，ADMIN 只能在資料庫手動指定（#138）。
          */
         post: operations["register"];
         delete?: never;
@@ -52,7 +53,7 @@ export interface paths {
         put?: never;
         /**
          * 登出
-         * @description 清掉 `access_token` cookie。沒登入時呼叫也回 204。
+         * @description 刪掉 server 端的 session 並清掉 `SESSION` cookie。沒登入時呼叫也回 204。
          */
         post: operations["logout"];
         delete?: never;
@@ -239,6 +240,10 @@ export interface paths {
          * @description 前端送出回傳的表單 → 使用者在綠界地圖選門市 → 綠界 POST 到
          *     `/ecpay/logistics/cvs-map-reply` → 後端 302 導回前端
          *     `/checkout?storeId=…&storeName=…&storeAddress=…&method=…`。
+         *
+         *     表單欄位：`MerchantID`、`LogisticsType=CVS`、`LogisticsSubType`（C2C）、`IsCollection=N`、`Device`（依 User-Agent，0 電腦、1 手機）、
+         *     `ServerReplyURL` = `{FRONTEND_URL}/api/ecpay/logistics/cvs-map-reply`。**經過前端的 `/api` 轉址**，
+         *     這樣 cvs-map-reply 回的相對路徑 `/checkout` 才會回到前端網域。地圖 API 不需要 `CheckMacValue`。
          */
         post: operations["createCvsMapForm"];
         delete?: never;
@@ -311,14 +316,6 @@ export interface paths {
          * 取得綠界付款表單
          * @description 只有 `PENDING_PAYMENT` 且未逾時的訂單可以付款。
          *     付款失敗或中途離開，可以再呼叫一次重新付款（每次產生新的 `payments` 紀錄與 `MerchantTradeNo`）。
-         *
-         *     表單裡的導回網址（前端 #70 依這個做付款結果頁）：
-         *     - `ClientBackURL`（綠界付款頁的「返回商店」、付款完成後的按鈕）：`{FRONTEND_URL}/orders/{orderNo}/result`。
-         *       `FRONTEND_URL` 是環境變數（例如 `https://flover.tw`），**不可以用請求裡的 Origin、Host 等 header 組**。
-         *     - `OrderResultURL`：先不設定（綠界建議測試階段不設，見 docs/ecpay/README.md）。
-         *     - 付款結果以 `ReturnURL`（`/ecpay/payment/notify`）為準；付款結果頁只輪詢 `getMyOrder`，不看網址上的任何參數。
-         *
-         *     `action` 一定是綠界的網址，前端只會把表單送到 `https://payment(-stage).ecpay.com.tw`，其他網址會拒絕。
          */
         post: operations["createPaymentForm"];
         delete?: never;
@@ -645,9 +642,10 @@ export interface paths {
          *
          *     - 不驗章、不需要登入。這是從綠界網域跨站 POST 過來的，`SameSite=Lax` 的登入 cookie **不會帶上**，
          *       所以這裡也**不能**依賴登入狀態或寫入資料庫，只做轉址。
-         *     - 只接受我們開放的物流子類型（C2C：`UNIMARTC2C`、`FAMIC2C`、`HILIFEC2C`、`OKMARTC2C`），轉成 `method`。其他值 → 400。
+         *     - 只接受我們開放的物流子類型（C2C：`UNIMARTC2C`、`FAMIC2C`、`HILIFEC2C`），轉成 `method`。其他值（包括 `OKMARTC2C`）→ 400。
          *     - `CVSStoreID` 只能是 1～6 碼英數字，否則 400。
-         *     - **7-ELEVEN 不會回傳門市名稱、地址、電話**，只有代號（#144）。
+         *     - 7-ELEVEN **不回傳門市電話**（綠界文件）；名稱、地址測試環境有回傳，但沒有保證，沒有時 query string 就不帶 `storeName`／`storeAddress`（#144）。
+         *       名稱、地址會去掉控制字元並截短（名稱 50、地址 120 字）。
          *     - 轉址目標**固定**是前端的相對路徑 `/checkout`，不可以用請求裡的任何欄位（包括 `ExtraData`）決定轉去哪裡。
          *       query string 的值都要 URL encode。
          *     - 前端顯示門市名稱、地址時當成**純文字**（不可用 `dangerouslySetInnerHTML`）。
@@ -710,7 +708,7 @@ export interface components {
         /** @example black-tee */
         Slug: string;
         /**
-         * @description 訂單編號（英數，上限 20 碼）。綠界的 `MerchantTradeNo` 不是這個，是每次付款另外產生的 `payments.merchant_trade_no`
+         * @description 訂單編號，也當綠界 `MerchantTradeNo`（英數，上限 20 碼）
          * @example EC2611210001
          */
         OrderNo: string;
@@ -733,7 +731,10 @@ export interface components {
             /** Format: uri-reference */
             instance?: string;
             /**
-             * @description 機器判斷用的錯誤代碼
+             * @description 機器判斷用的錯誤代碼。各 API 的代碼寫在該 API 的錯誤回應說明裡，另外所有 API 都可能回：
+             *     - `INTERNAL_ERROR`（500）：伺服器沒有預期到的錯誤，`detail` 不含內部細節
+             *     - `RATE_LIMITED`（429）：太多次請求，看 `Retry-After` header（目前只有登入、註冊，之後會加到建立訂單）
+             *     - 其他框架層錯誤用 HTTP 狀態名稱，例如 `METHOD_NOT_ALLOWED`（405）、`UNSUPPORTED_MEDIA_TYPE`（415）
              * @example OUT_OF_STOCK
              */
             code: string;
@@ -787,7 +788,10 @@ export interface components {
         RegisterRequest: {
             /** Format: email */
             email: string;
-            /** @description 8–72 字元（72 是 bcrypt 上限） */
+            /**
+             * @description 8–72 字元，而且 UTF-8 不能超過 **72 bytes**（bcrypt 的上限）：英數字最多 72 個，中文字約 24 個。
+             *     前後空白會保留（密碼的一部分）；email、name、phone 的前後空白會被去掉。
+             */
             password: string;
             name: string;
             phone?: components["schemas"]["MobilePhone"];
@@ -884,13 +888,16 @@ export interface components {
             subtotal: components["schemas"]["Money"];
         };
         /**
-         * @description 超商取貨：`CVS_711` 7-ELEVEN、`CVS_FAMILY` 全家、`CVS_HILIFE` 萊爾富、`CVS_OK` OK 超商。
+         * @description 超商取貨（綠界 C2C 店到店，#149）：`CVS_711` 7-ELEVEN、`CVS_FAMILY` 全家、`CVS_HILIFE` 萊爾富。
+         *
+         *     **沒有 OK 超商**：綠界 C2C 文件只列這三家，測試環境的 OK 地圖顯示「OK超商暫停服務」（2026-12-22 查證）。
+         *     資料表 `shipments.method` 的 CHECK 仍允許 `CVS_OK`，恢復服務時在這裡加回即可。
          *
          *     **目前不開放宅配**。資料表 `shipments.method` 的 CHECK 仍允許 `HOME`（V1 已合併不能改），
          *     但 API 不接受也不會回傳；之後要開放時再加 migration 補地址欄位、並在這裡加回 `HOME`。
          * @enum {string}
          */
-        ShippingMethod: "CVS_711" | "CVS_FAMILY" | "CVS_HILIFE" | "CVS_OK";
+        ShippingMethod: "CVS_711" | "CVS_FAMILY" | "CVS_HILIFE";
         ShippingOption: {
             method: components["schemas"]["ShippingMethod"];
             /** @example 7-ELEVEN 取貨 */
@@ -1154,6 +1161,17 @@ export interface components {
                 "application/problem+json": components["schemas"]["Problem"];
             };
         };
+        /** @description 太多次請求（`code` = `RATE_LIMITED`）。`Retry-After` 是幾秒後可以再試，前端可以顯示「請 N 分鐘後再試」。 */
+        RateLimited: {
+            headers: {
+                /** @description 幾秒後可以再試 */
+                "Retry-After"?: number;
+                [name: string]: unknown;
+            };
+            content: {
+                "application/problem+json": components["schemas"]["Problem"];
+            };
+        };
         /** @description 訂單目前狀態不允許這個操作（`code` = `INVALID_ORDER_STATE`），例如已付款、已逾時 */
         InvalidOrderState: {
             headers: {
@@ -1175,8 +1193,8 @@ export interface components {
     };
     requestBodies: never;
     headers: {
-        /** @description `access_token=<JWT>; HttpOnly; Secure; SameSite=Lax; Path=/` */
-        SetAccessTokenCookie: string;
+        /** @description `SESSION=<隨機 ID>; HttpOnly; Secure; SameSite=Lax; Path=/`。登入、註冊時會換一個新的 ID（防 session fixation） */
+        SetSessionCookie: string;
     };
     pathItems: never;
 }
@@ -1198,7 +1216,7 @@ export interface operations {
             /** @description 註冊成功 */
             201: {
                 headers: {
-                    "Set-Cookie": components["headers"]["SetAccessTokenCookie"];
+                    "Set-Cookie": components["headers"]["SetSessionCookie"];
                     [name: string]: unknown;
                 };
                 content: {
@@ -1215,6 +1233,8 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
+            /** @description 同一個 IP 註冊太多次（不論成功或失敗都算，防止大量試 Email 或灌假帳號，#140） */
+            429: components["responses"]["RateLimited"];
         };
     };
     login: {
@@ -1233,7 +1253,7 @@ export interface operations {
             /** @description 登入成功 */
             200: {
                 headers: {
-                    "Set-Cookie": components["headers"]["SetAccessTokenCookie"];
+                    "Set-Cookie": components["headers"]["SetSessionCookie"];
                     [name: string]: unknown;
                 };
                 content: {
@@ -1250,6 +1270,11 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
+            /**
+             * @description 登入失敗太多次（#58）：同一個 IP，或同一個 Email（不論從哪個 IP）。
+             *     被限制期間**密碼正確也一樣回 429**，等 `Retry-After` 秒後再試。成功登入會把該 Email 的失敗次數歸零。
+             */
+            429: components["responses"]["RateLimited"];
         };
     };
     logout: {
