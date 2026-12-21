@@ -26,6 +26,12 @@ RUN --mount=type=cache,target=/root/.m2 ./mvnw -B -q package -DskipTests \
 # ───────────── 第 2 階段：執行 ─────────────
 FROM eclipse-temurin:25-jre
 
+# 官方 base image 大約一兩週才重新發佈一次，期間 Ubuntu 修好的漏洞要自己補上，
+# 不然 CI 的 Trivy 掃描（#109）會擋下來。只升級已安裝的套件，不加新套件。
+RUN apt-get update \
+ && apt-get upgrade -y --no-install-recommends \
+ && rm -rf /var/lib/apt/lists/*
+
 # 不要用 root 跑：就算程式被攻破，攻擊者也只有一般使用者的權限
 RUN groupadd --system app && useradd --system --gid app --no-create-home app
 WORKDIR /app
