@@ -222,6 +222,6 @@ flowchart LR
 
 ## 假設與尚未決定的事
 
-- **登入方式**（#46）：session 存在 PostgreSQL（Spring Session JDBC）或 Redis 都適用上面的分析。若最後選 Redis，要另外加上「Redis 連線加密、設密碼、不對外開放」。
+- **登入方式**（#46，2026-12-21 定案）：server 端 session，用 Spring Session 存在 **Redis**（#40）。上面的分析都適用；另外 Redis 要**設密碼、連線加密（TLS）、不對外開放**，否則拿到 Redis 就能偷走或偽造所有人的登入狀態。
 - **網域**（#8）：目前假設前後端同網域（`/api` 轉址，#62），所以不開 CORS。若改成跨網域，T-1、S-2 要重新評估。
 - **staging 部署**：目前在 Render，之後搬到 k3s（#105）。搬遷時依 #118 的架構重新確認 E-5。
