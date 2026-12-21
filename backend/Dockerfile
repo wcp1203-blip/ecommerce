@@ -32,6 +32,13 @@ RUN apt-get update \
  && apt-get upgrade -y --no-install-recommends \
  && rm -rf /var/lib/apt/lists/*
 
+# Ubuntu 26.04 的 base image 內建 pebble（Canonical 的服務管理工具，Go 寫的），
+# 我們的容器只跑 java，用不到它。它裡面的 Go 標準函式庫有已修補的 HIGH 漏洞，
+# 會讓 Trivy 擋下來；與其等上游重新發佈，不如直接刪掉，少一支用不到的程式也少一點攻擊面。
+# 第一行把檔案屬於哪個套件印在 build log，方便之後查。
+RUN (dpkg -S /usr/bin/pebble || echo "/usr/bin/pebble: not owned by a package") \
+ && rm -f /usr/bin/pebble
+
 # 不要用 root 跑：就算程式被攻破，攻擊者也只有一般使用者的權限
 RUN groupadd --system app && useradd --system --gid app --no-create-home app
 WORKDIR /app
