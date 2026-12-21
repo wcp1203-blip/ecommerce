@@ -63,11 +63,12 @@ export default async function ProductPage({ params }: { params: Promise<{ slug: 
 | 在哪裡執行 | 打到哪裡 |
 |---|---|
 | 瀏覽器（Client Component） | 同網域的 `/api/...`，由 Next.js rewrites 轉給後端（潘設定） |
-| 伺服器（Server Component） | 環境變數 `API_URL`，沒設時是 `http://localhost:8080` |
+| 伺服器（Server Component、`proxy.ts`） | 環境變數 `API_URL`；沒設時用 `BACKEND_URL`（rewrites 用的），都沒設是 `http://localhost:8080` |
 
 ## 給維護者
 
 - **型別從 `api/openapi.yaml` 產生**：改完規格後執行 `npm run gen:api`，會更新 `schema.d.ts`。不要手動改那個檔案。
 - **新增 API 函式**：照 `products.ts` 的寫法，函式名稱用 openapi.yaml 的 `operationId`，然後在 `index.ts` 匯出。
 - **測試**：執行 `npm test`。在 Windows 上，如果出現 `Cannot read properties of undefined (reading 'config')`，是終端機路徑的磁碟代號是小寫 `c:\` 造成的，先 `cd C:\Users\...`（大寫 C）再跑一次。
-- **需要登入的 API 在 Server Component 呼叫時**：伺服器端不會自動帶瀏覽器的 cookie，要自己用 `next/headers` 的 `cookies()` 取出來轉帶（張做登入狀態時處理）。
+- **需要登入的 API 在 Server Component 呼叫時**：伺服器端不會自動帶瀏覽器的 cookie，要自己轉帶 `SESSION`。判斷登入狀態、導去登入頁見 [`../auth/README.md`](../auth/README.md)。
+- **登入相關**：`login`、`register`、`logout`、`getMe` 在 `auth.ts`，但畫面請用 `@/lib/auth` 的 `useAuth()`，不要直接呼叫。

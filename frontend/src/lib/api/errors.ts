@@ -32,13 +32,16 @@ export class ApiError extends Error {
   readonly code: string;
   /** 後端回的完整內容，需要 items（庫存不足的品項）等額外欄位時用 */
   readonly problem: Problem;
+  /** 429（RATE_LIMITED）時，要等幾秒才能再試（header Retry-After）；其他錯誤是 undefined */
+  readonly retryAfterSeconds?: number;
 
-  constructor(problem: Problem, options?: { cause?: unknown }) {
+  constructor(problem: Problem, options?: { cause?: unknown; retryAfterSeconds?: number }) {
     super(problem.detail ?? problem.title, options);
     this.name = "ApiError";
     this.status = problem.status;
     this.code = problem.code;
     this.problem = problem;
+    this.retryAfterSeconds = options?.retryAfterSeconds;
   }
 
   /** 每個欄位的驗證錯誤，沒有時是空陣列 */
@@ -55,7 +58,7 @@ export function isApiError(error: unknown, code?: string): error is ApiError {
 /** 把失敗的回應轉成 ApiError；body 是已經解析過的 JSON（解析失敗時是 undefined） */
 export function toApiError(response: Response, body: unknown): ApiError {
   if (isProblem(body)) {
-    return new ApiError(body);
+    return new ApiError(body, { retryAfterSeconds: retryAfter(response) });
   }
   return new ApiError({
     type: "about:blank",
@@ -78,6 +81,15 @@ export function networkError(cause: unknown): ApiError {
     },
     { cause },
   );
+}
+
+/** 後端的 Retry-After 一定是秒數（不會是日期），不是正整數就當作沒有 */
+function retryAfter(response: Response): number | undefined {
+  const value = response.headers.get("Retry-After");
+  if (value === null || !/^\d+$/.test(value.trim())) {
+    return undefined;
+  }
+  return Number(value.trim());
 }
 
 function isProblem(body: unknown): body is Problem {

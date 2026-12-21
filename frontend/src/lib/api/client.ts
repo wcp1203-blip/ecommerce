@@ -17,36 +17,52 @@ export type ApiClientOptions = {
 
 /**
  * 瀏覽器：打同網域的 /api，由 Next.js rewrites 轉給後端（潘設定），cookie 才會自動帶上。
- * 伺服器（Server Component）：沒有「同網域」可言，直接打後端，網址放在環境變數 API_URL。
+ * 伺服器（Server Component、proxy.ts）：沒有「同網域」可言，直接打後端，網址放在環境變數 API_URL；
+ * 沒設時用 next.config.ts rewrites 的 BACKEND_URL（兩邊都是後端網址，不用設兩次）。
  */
 export function defaultBaseUrl(): string {
   if (typeof window !== "undefined") {
     return "/api";
   }
-  return process.env.API_URL ?? "http://localhost:8080";
+  return (process.env.API_URL ?? process.env.BACKEND_URL ?? "http://localhost:8080").replace(/\/+$/, "");
 }
 
 /** 建立一個 API client。畫面裡直接用匯出的 `api` 就好，這個函式主要給測試用。 */
 export function createApiClient(options: ApiClientOptions = {}) {
   const fetchImpl = options.fetch ?? ((input, init) => globalThis.fetch(input, init));
+  const baseUrl = options.baseUrl ?? defaultBaseUrl();
   const client = createClient<paths>({
-    baseUrl: options.baseUrl ?? defaultBaseUrl(),
+    baseUrl,
     fetch: fetchImpl,
     // 讓瀏覽器把登入 cookie 帶上（openapi.yaml 規定）
     credentials: "include",
   });
-  client.use(csrfHeader(options.getCookies ?? browserCookies), throwOnError);
+  // 瀏覽器（或測試給了 getCookies）才需要先拿 XSRF-TOKEN；伺服器上沒有 cookie 可以存
+  const canPrime = options.getCookies !== undefined || typeof document !== "undefined";
+  const primeCsrfCookie = canPrime
+    ? () => fetchImpl(new Request(`${baseUrl}/me`, { credentials: "include" })).catch(() => undefined)
+    : undefined;
+  client.use(csrfHeader(options.getCookies ?? browserCookies, primeCsrfCookie), throwOnError);
   return client;
 }
 
-/** 把 cookie XSRF-TOKEN 的值放進 header X-XSRF-TOKEN，Spring Security 會比對兩者是否相同 */
-function csrfHeader(getCookies: () => string): Middleware {
+/**
+ * 把 cookie XSRF-TOKEN 的值放進 header X-XSRF-TOKEN，Spring Security 會比對兩者是否相同。
+ *
+ * 還沒有這個 cookie 時（例如第一次打開網站就直接按登入），先送一個 GET /me：
+ * 後端對任何請求都會發 XSRF-TOKEN cookie（沒登入回 401 也會），拿到後再送原本的請求。
+ */
+function csrfHeader(getCookies: () => string, primeCsrfCookie?: () => Promise<unknown>): Middleware {
   return {
-    onRequest({ request }) {
+    async onRequest({ request }) {
       if (!UNSAFE_METHODS.has(request.method)) {
         return;
       }
-      const token = readCookie(getCookies(), "XSRF-TOKEN");
+      let token = readCookie(getCookies(), "XSRF-TOKEN");
+      if (!token && primeCsrfCookie) {
+        await primeCsrfCookie();
+        token = readCookie(getCookies(), "XSRF-TOKEN");
+      }
       if (token) {
         request.headers.set("X-XSRF-TOKEN", token);
       }
