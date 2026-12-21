@@ -19,7 +19,9 @@ info:
       後端本身的路徑沒有 `/api` 前綴。
 
     ## 登入與 CSRF
-    - 登入後 JWT 放在 httpOnly cookie `access_token`（#13），前端不會也不需要讀到它。
+    - 登入狀態用 **server 端 session**（Spring Session，存在 Redis，#46）：登入後後端設定 httpOnly cookie `SESSION`（只是隨機 ID），
+      前端不會也不需要讀到它。登出、停權、改密碼時後端刪掉 session 就立刻失效。
+    - session 閒置 2 小時自動過期（後端設定 `SESSION_TIMEOUT` 可調），過期後 API 回 401，前端導去登入頁。
       前端呼叫 API 時要帶 `credentials: "include"`。
     - 會改資料的請求（POST / PUT / PATCH / DELETE）要帶 CSRF header：
       從 cookie `XSRF-TOKEN` 讀值，放進 header `X-XSRF-TOKEN`（Spring Security `CookieCsrfTokenRepository`）。
@@ -81,7 +83,7 @@ paths:
         '201':
           description: 註冊成功
           headers:
-            Set-Cookie: { $ref: '#/components/headers/SetAccessTokenCookie' }
+            Set-Cookie: { $ref: '#/components/headers/SetSessionCookie' }
           content:
             application/json:
               schema: { $ref: '#/components/schemas/User' }
@@ -107,7 +109,7 @@ paths:
         '200':
           description: 登入成功
           headers:
-            Set-Cookie: { $ref: '#/components/headers/SetAccessTokenCookie' }
+            Set-Cookie: { $ref: '#/components/headers/SetSessionCookie' }
           content:
             application/json:
               schema: { $ref: '#/components/schemas/User' }
@@ -123,7 +125,7 @@ paths:
       tags: [Auth]
       operationId: logout
       summary: 登出
-      description: 清掉 `access_token` cookie。沒登入時呼叫也回 204。
+      description: 刪掉 server 端的 session 並清掉 `SESSION` cookie。沒登入時呼叫也回 204。
       security: []
       responses:
         '204':
@@ -949,12 +951,12 @@ components:
     cookieAuth:
       type: apiKey
       in: cookie
-      name: access_token
-      description: 登入後由後端設定的 httpOnly JWT cookie。
+      name: SESSION
+      description: 登入後由後端設定的 httpOnly session cookie（值是隨機的 session ID，不含任何資料）。
 
   headers:
-    SetAccessTokenCookie:
-      description: '`access_token=<JWT>; HttpOnly; Secure; SameSite=Lax; Path=/`'
+    SetSessionCookie:
+      description: '`SESSION=<隨機 ID>; HttpOnly; Secure; SameSite=Lax; Path=/`。登入、註冊時會換一個新的 ID（防 session fixation）'
       schema: { type: string }
 
   parameters:
