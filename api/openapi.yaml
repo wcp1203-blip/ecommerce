@@ -72,7 +72,9 @@ paths:
       tags: [Auth]
       operationId: register
       summary: 註冊會員
-      description: 註冊成功後直接視為已登入（回應會帶 `Set-Cookie`）。
+      description: |
+        註冊成功後直接視為已登入（回應會帶 `Set-Cookie`）。
+        新會員一律是 `CUSTOMER`：請求裡帶 `role` 會被忽略，ADMIN 只能在資料庫手動指定（#138）。
       security: []
       requestBody:
         required: true
@@ -93,6 +95,9 @@ paths:
           content:
             application/problem+json:
               schema: { $ref: '#/components/schemas/Problem' }
+        '429':
+          $ref: '#/components/responses/RateLimited'
+          description: 同一個 IP 註冊太多次（不論成功或失敗都算，防止大量試 Email 或灌假帳號，#140）
 
   /auth/login:
     post:
@@ -119,6 +124,11 @@ paths:
           content:
             application/problem+json:
               schema: { $ref: '#/components/schemas/Problem' }
+        '429':
+          $ref: '#/components/responses/RateLimited'
+          description: |
+            登入失敗太多次（#58）：同一個 IP，或同一個 Email（不論從哪個 IP）。
+            被限制期間**密碼正確也一樣回 429**，等 `Retry-After` 秒後再試。成功登入會把該 Email 的失敗次數歸零。
 
   /auth/logout:
     post:
@@ -326,6 +336,10 @@ paths:
         前端送出回傳的表單 → 使用者在綠界地圖選門市 → 綠界 POST 到
         `/ecpay/logistics/cvs-map-reply` → 後端 302 導回前端
         `/checkout?storeId=…&storeName=…&storeAddress=…&method=…`。
+
+        表單欄位：`MerchantID`、`LogisticsType=CVS`、`LogisticsSubType`（C2C）、`IsCollection=N`、`Device`（依 User-Agent，0 電腦、1 手機）、
+        `ServerReplyURL` = `{FRONTEND_URL}/api/ecpay/logistics/cvs-map-reply`。**經過前端的 `/api` 轉址**，
+        這樣 cvs-map-reply 回的相對路徑 `/checkout` 才會回到前端網域。地圖 API 不需要 `CheckMacValue`。
       requestBody:
         required: true
         content:
@@ -875,9 +889,10 @@ paths:
 
         - 不驗章、不需要登入。這是從綠界網域跨站 POST 過來的，`SameSite=Lax` 的登入 cookie **不會帶上**，
           所以這裡也**不能**依賴登入狀態或寫入資料庫，只做轉址。
-        - 只接受我們開放的物流子類型（C2C：`UNIMARTC2C`、`FAMIC2C`、`HILIFEC2C`、`OKMARTC2C`），轉成 `method`。其他值 → 400。
+        - 只接受我們開放的物流子類型（C2C：`UNIMARTC2C`、`FAMIC2C`、`HILIFEC2C`），轉成 `method`。其他值（包括 `OKMARTC2C`）→ 400。
         - `CVSStoreID` 只能是 1～6 碼英數字，否則 400。
-        - **7-ELEVEN 不會回傳門市名稱、地址、電話**，只有代號（#144）。
+        - 7-ELEVEN **不回傳門市電話**（綠界文件）；名稱、地址測試環境有回傳，但沒有保證，沒有時 query string 就不帶 `storeName`／`storeAddress`（#144）。
+          名稱、地址會去掉控制字元並截短（名稱 50、地址 120 字）。
         - 轉址目標**固定**是前端的相對路徑 `/checkout`，不可以用請求裡的任何欄位（包括 `ExtraData`）決定轉去哪裡。
           query string 的值都要 URL encode。
         - 前端顯示門市名稱、地址時當成**純文字**（不可用 `dangerouslySetInnerHTML`）。
@@ -1017,6 +1032,15 @@ components:
       content:
         application/problem+json:
           schema: { $ref: '#/components/schemas/Problem' }
+    RateLimited:
+      description: 太多次請求（`code` = `RATE_LIMITED`）。`Retry-After` 是幾秒後可以再試，前端可以顯示「請 N 分鐘後再試」。
+      headers:
+        Retry-After:
+          description: 幾秒後可以再試
+          schema: { type: integer, minimum: 1 }
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/Problem' }
     InvalidOrderState:
       description: 訂單目前狀態不允許這個操作（`code` = `INVALID_ORDER_STATE`），例如已付款、已逾時
       content:
@@ -1071,7 +1095,11 @@ components:
           format: uri-reference
         code:
           type: string
-          description: 機器判斷用的錯誤代碼
+          description: |
+            機器判斷用的錯誤代碼。各 API 的代碼寫在該 API 的錯誤回應說明裡，另外所有 API 都可能回：
+            - `INTERNAL_ERROR`（500）：伺服器沒有預期到的錯誤，`detail` 不含內部細節
+            - `RATE_LIMITED`（429）：太多次請求，看 `Retry-After` header（目前只有登入、註冊，之後會加到建立訂單）
+            - 其他框架層錯誤用 HTTP 狀態名稱，例如 `METHOD_NOT_ALLOWED`（405）、`UNSUPPORTED_MEDIA_TYPE`（415）
           examples: [OUT_OF_STOCK]
         errors:
           type: array
@@ -1144,7 +1172,9 @@ components:
           type: string
           minLength: 8
           maxLength: 72
-          description: 8–72 字元（72 是 bcrypt 上限）
+          description: |
+            8–72 字元，而且 UTF-8 不能超過 **72 bytes**（bcrypt 的上限）：英數字最多 72 個，中文字約 24 個。
+            前後空白會保留（密碼的一部分）；email、name、phone 的前後空白會被去掉。
         name: { type: string, minLength: 1, maxLength: 50 }
         phone: { $ref: '#/components/schemas/MobilePhone' }
     LoginRequest:
@@ -1279,11 +1309,14 @@ components:
     ShippingMethod:
       type: string
       description: |
-        超商取貨：`CVS_711` 7-ELEVEN、`CVS_FAMILY` 全家、`CVS_HILIFE` 萊爾富、`CVS_OK` OK 超商。
+        超商取貨（綠界 C2C 店到店，#149）：`CVS_711` 7-ELEVEN、`CVS_FAMILY` 全家、`CVS_HILIFE` 萊爾富。
+
+        **沒有 OK 超商**：綠界 C2C 文件只列這三家，測試環境的 OK 地圖顯示「OK超商暫停服務」（2026-12-22 查證）。
+        資料表 `shipments.method` 的 CHECK 仍允許 `CVS_OK`，恢復服務時在這裡加回即可。
 
         **目前不開放宅配**。資料表 `shipments.method` 的 CHECK 仍允許 `HOME`（V1 已合併不能改），
         但 API 不接受也不會回傳；之後要開放時再加 migration 補地址欄位、並在這裡加回 `HOME`。
-      enum: [CVS_711, CVS_FAMILY, CVS_HILIFE, CVS_OK]
+      enum: [CVS_711, CVS_FAMILY, CVS_HILIFE]
     ShippingOption:
       type: object
       required: [method, name, fee]
