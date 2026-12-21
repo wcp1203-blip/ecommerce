@@ -1,0 +1,2 @@
+# 複製成 terraform.tfvars 再填值。terraform.tfvars 已經在 .gitignore，不會被 commit。
+# 目前還沒有變數；#107 開 VPS 時會加上 SSH 公鑰、網域等設定。
