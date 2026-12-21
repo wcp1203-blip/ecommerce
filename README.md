@@ -175,6 +175,7 @@ docker run --rm -v "$PWD:/repo" ghcr.io/gitleaks/gitleaks:v8.21.2 git /repo --re
 - **後台 API 一律放在 `/admin/**` 底下**，自動限 `ADMIN` 角色。
 - 會改資料的請求要帶 CSRF：前端從 cookie `XSRF-TOKEN` 讀值，放進 header `X-XSRF-TOKEN`（#54 的 API 呼叫層會統一處理）。
 - 被擋時回 Problem 格式：沒登入 401 `UNAUTHENTICATED`，沒權限或 CSRF 錯誤 403 `FORBIDDEN`。
+- **登入用 server 端 session**（#46）：cookie `SESSION` 只放隨機 ID，登入狀態存在 Redis（Spring Session，#40）。不用 JWT：登出、停權要能馬上生效。
 - 不開 CORS，前端透過 `/api` 轉址走同網域（#62）。
 - cookie 一律加 `Secure`。本機用 **Safari** 測試時 Safari 不會存，啟動後端時加 `SECURE_COOKIES=false`；部署環境不要設。
 
