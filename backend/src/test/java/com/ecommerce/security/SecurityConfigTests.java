@@ -1,5 +1,6 @@
 package com.ecommerce.security;
 
+import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.user;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
@@ -19,26 +20,36 @@ import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.context.annotation.Import;
 import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.web.servlet.ResultMatcher;
 import org.springframework.test.web.servlet.request.RequestPostProcessor;
-import org.springframework.web.bind.annotation.DeleteMapping;
-import org.springframework.web.bind.annotation.GetMapping;
-import org.springframework.web.bind.annotation.PatchMapping;
-import org.springframework.web.bind.annotation.PostMapping;
-import org.springframework.web.bind.annotation.RestController;
 
 import com.ecommerce.TestcontainersConfiguration;
 
 /**
- * 驗證 SecurityConfig 的規則。用測試專用的假 API 模擬 openapi.yaml 的各種路徑，
- * 這樣不用等真正的 API 寫好就能測，之後 API 進來也不受影響。
+ * 驗證 SecurityConfig 的規則，路徑照 openapi.yaml。
+ *
+ * <p>
+ * 放行或擋下是在 filter 決定的，還沒進到 Controller。所以「被放行」只檢查不是 401／403（{@link #passesSecurity()}），
+ * 不管那支 API 寫好了沒有、回 200 還是 404 還是 400，這裡的測試都不受影響。
+ *
+ * <p>
+ * 不要在這裡寫假的 {@code @RestController}：測試類別也會被 component scan 掃到，路徑會和真正的 API 衝突，
+ * 讓其他測試全部變成 500（PR #101 踩過）。
  */
 @SpringBootTest
 @AutoConfigureMockMvc
-@Import({ TestcontainersConfiguration.class, SecurityConfigTests.FakeApi.class })
+@Import(TestcontainersConfiguration.class)
 class SecurityConfigTests {
 
 	@Autowired
 	MockMvc mvc;
+
+	/** 通過了 Security 的檢查：不是 401（要登入）也不是 403（沒權限或 CSRF 錯誤）。 */
+	static ResultMatcher passesSecurity() {
+		return result -> assertThat(result.getResponse().getStatus())
+			.as("%s %s 應該通過 Security", result.getRequest().getMethod(), result.getRequest().getRequestURI())
+			.isNotIn(401, 403);
+	}
 
 	/**
 	 * 模擬前端的做法：先打一個 API 拿到 XSRF-TOKEN cookie，之後寫入時把 cookie 值原樣放進 X-XSRF-TOKEN header。
@@ -87,7 +98,7 @@ class SecurityConfigTests {
 		@Test
 		void ADMIN可以讀取() throws Exception {
 			mvc.perform(get("/admin/products").with(user("admin").roles("ADMIN")))
-				.andExpect(status().isOk());
+				.andExpect(passesSecurity());
 		}
 
 		@Test
@@ -97,7 +108,7 @@ class SecurityConfigTests {
 				.andExpect(jsonPath("$.code").value("FORBIDDEN"));
 
 			mvc.perform(post("/admin/products").with(user("admin").roles("ADMIN")).with(xsrf()))
-				.andExpect(status().isOk());
+				.andExpect(passesSecurity());
 		}
 
 		@Test
@@ -113,9 +124,9 @@ class SecurityConfigTests {
 
 		@Test
 		void 商品列表與詳細頁不用登入() throws Exception {
-			mvc.perform(get("/products")).andExpect(status().isOk());
-			mvc.perform(get("/products/black-tee")).andExpect(status().isOk());
-			mvc.perform(get("/shipping-methods")).andExpect(status().isOk());
+			mvc.perform(get("/products")).andExpect(passesSecurity());
+			mvc.perform(get("/products/black-tee")).andExpect(passesSecurity());
+			mvc.perform(get("/shipping-methods")).andExpect(passesSecurity());
 		}
 
 		@Test
@@ -126,12 +137,12 @@ class SecurityConfigTests {
 		@Test
 		void 登入API不用登入但要帶CSRF() throws Exception {
 			mvc.perform(post("/auth/login")).andExpect(status().isForbidden());
-			mvc.perform(post("/auth/login").with(xsrf())).andExpect(status().isOk());
+			mvc.perform(post("/auth/login").with(xsrf())).andExpect(passesSecurity());
 		}
 
 		@Test
 		void 綠界回呼不檢查CSRF() throws Exception {
-			mvc.perform(post("/ecpay/payment/notify")).andExpect(status().isOk());
+			mvc.perform(post("/ecpay/payment/notify")).andExpect(passesSecurity());
 		}
 
 		@Test
@@ -153,7 +164,7 @@ class SecurityConfigTests {
 
 		@Test
 		void 登入後可以讀取() throws Exception {
-			mvc.perform(get("/cart").with(user("customer").roles("CUSTOMER"))).andExpect(status().isOk());
+			mvc.perform(get("/cart").with(user("customer").roles("CUSTOMER"))).andExpect(passesSecurity());
 		}
 
 		@Test
@@ -161,7 +172,7 @@ class SecurityConfigTests {
 			mvc.perform(delete("/cart/items/1").with(user("customer").roles("CUSTOMER")))
 				.andExpect(status().isForbidden());
 			mvc.perform(delete("/cart/items/1").with(user("customer").roles("CUSTOMER")).with(xsrf()))
-				.andExpect(status().isOk());
+				.andExpect(passesSecurity());
 		}
 
 		@Test
@@ -200,35 +211,6 @@ class SecurityConfigTests {
 			mvc.perform(get("/login")).andExpect(status().isUnauthorized());
 			mvc.perform(get("/admin/products").header("Authorization", "Basic dXNlcjpwYXNzd29yZA=="))
 				.andExpect(status().isUnauthorized());
-		}
-
-	}
-
-	/**
-	 * 測試用的假 API，路徑照 openapi.yaml。直接放在測試類別裡，Spring Boot 不會把它掃進其他測試。
-	 */
-	@RestController
-	static class FakeApi {
-
-		@GetMapping({ "/admin/products", "/products", "/products/{slug}", "/shipping-methods", "/cart", "/orders",
-				"/me" })
-		String read() {
-			return "ok";
-		}
-
-		@PostMapping({ "/admin/products", "/auth/login", "/ecpay/payment/notify" })
-		String create() {
-			return "ok";
-		}
-
-		@PatchMapping("/admin/variants/{id}")
-		String update() {
-			return "ok";
-		}
-
-		@DeleteMapping("/cart/items/{id}")
-		String remove() {
-			return "ok";
 		}
 
 	}
