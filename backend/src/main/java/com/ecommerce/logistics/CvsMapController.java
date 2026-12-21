@@ -108,8 +108,10 @@ class CvsMapController {
 		query.add(param("method", method.get().name()));
 		query.add(param("storeId", storeId));
 		// 名稱、地址沒有就不帶（綠界文件沒保證一定有；7-ELEVEN 不回傳的是電話，我們沒用到）
-		cleanText(params.get("CVSStoreName"), MAX_NAME).ifPresent(name -> query.add(param("storeName", name)));
-		cleanText(params.get("CVSAddress"), MAX_ADDRESS).ifPresent(addr -> query.add(param("storeAddress", addr)));
+		safeRedirectText(params.get("CVSStoreName"), MAX_NAME, STORE_NAME_ALLOWED)
+				.ifPresent(name -> query.add(param("storeName", name)));
+		safeRedirectText(params.get("CVSAddress"), MAX_ADDRESS, STORE_ADDRESS_ALLOWED)
+				.ifPresent(addr -> query.add(param("storeAddress", addr)));
 		// ExtraData 等其他欄位一律不用，轉址目標固定
 		return ResponseEntity.status(HttpStatus.FOUND)
 			.header(HttpHeaders.LOCATION, CHECKOUT_PATH + "?" + query)
@@ -137,6 +139,11 @@ class CvsMapController {
 				? cleaned.substring(0, cleaned.offsetByCodePoints(0, maxLength)) : cleaned);
 	}
 
+	/** 轉址參數用：先清理再套用白名單，不符合就丟棄 */
+	private static Optional<String> safeRedirectText(String value, int maxLength, Pattern allowlist) {
+		return cleanText(value, maxLength).filter(v -> allowlist.matcher(v).matches());
+	}
+
 	private static boolean isMobile(String userAgent) {
 		return userAgent != null && userAgent.contains("Mobi");
 	}
@@ -154,4 +161,7 @@ class CvsMapController {
 		return cleaned.length() > 40 ? cleaned.substring(0, 40) + "…" : cleaned;
 	}
 
+	/** 轉址 query 允許字元（中文、英數、空白與常見地址標點） */
+	private static final Pattern STORE_NAME_ALLOWED = Pattern.compile("^[\\p{IsHan}A-Za-z0-9 .()\\-＿_]{1,100}$");
+	private static final Pattern STORE_ADDRESS_ALLOWED = Pattern.compile("^[\\p{IsHan}A-Za-z0-9 .()\\-＿_#號段弄巷路街里村鄰]{1,200}$");
 }
