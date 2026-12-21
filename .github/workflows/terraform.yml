@@ -39,8 +39,8 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v5
-      - uses: hashicorp/setup-terraform@v3
+      - uses: actions/checkout@v7
+      - uses: hashicorp/setup-terraform@v4
         with:
           terraform_version: 1.17.3
           terraform_wrapper: false
@@ -79,7 +79,7 @@ jobs:
       AWS_ENDPOINT_URL_S3: https://${{ secrets.R2_ACCOUNT_ID }}.r2.cloudflarestorage.com
     steps:
       # 先 checkout：這個 job 預設在 infra/terraform/staging 執行，目錄要先存在
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7
       # fork 和 Dependabot 的 PR 拿不到 secrets；secrets 還沒設定時也一樣，這時只做上面的檢查
       - name: 確認有 secrets
         id: secrets
@@ -89,7 +89,7 @@ jobs:
           else
             echo "::notice::沒有 Terraform 需要的 secrets，略過 plan"
           fi
-      - uses: hashicorp/setup-terraform@v3
+      - uses: hashicorp/setup-terraform@v4
         if: steps.secrets.outputs.ok
         with:
           terraform_version: 1.17.3
@@ -153,8 +153,8 @@ jobs:
       AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
       AWS_ENDPOINT_URL_S3: https://${{ secrets.R2_ACCOUNT_ID }}.r2.cloudflarestorage.com
     steps:
-      - uses: actions/checkout@v5
-      - uses: hashicorp/setup-terraform@v3
+      - uses: actions/checkout@v7
+      - uses: hashicorp/setup-terraform@v4
         with:
           terraform_version: 1.17.3
           terraform_wrapper: false
