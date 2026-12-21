@@ -1,0 +1,53 @@
+# Render Blueprint：後端 staging 的過渡部署（#105 的備案）。
+# 在 Render 用這個檔案建立服務（Blueprints → New Blueprint Instance → 選這個 repo），之後改設定也是改這裡、開 PR。
+# 等 k3s（Oracle Cloud）穩定後就搬過去，這個檔案和 Render 上的服務一起刪掉。
+#
+# 免費方案的限制：
+#   - 512 MB 記憶體、0.1 CPU。Spring Boot 冷啟動大約要 1–2 分鐘
+#   - 閒置 15 分鐘會休眠，下一個請求要等它醒來，綠界通知可能逾時（#34），所以只當過渡用
+#   - 每個月 750 小時免費，一個服務全天開著剛好夠
+services:
+  - type: web
+    name: ecommerce-backend-staging
+    runtime: docker
+    plan: free
+    region: singapore # 和 Neon 資料庫同一區
+    branch: main
+    dockerfilePath: ./backend/Dockerfile
+    dockerContext: ./backend
+    # 只有改到後端才重新部署；而且要等 GitHub 上的 CI 檢查全部通過才部署
+    buildFilter:
+      paths:
+        - backend/**
+    autoDeployTrigger: checksPass
+    # 部署時 Render 會等這個網址回 200 才切流量，健康檢查沒過就保留舊版本
+    healthCheckPath: /actuator/health
+    envVars:
+      # Neon 的連線資訊，向甫拿（#49）。sync: false 表示值不放在 git，第一次建立時在 Render 網頁上填
+      - key: DB_URL # jdbc:postgresql://<Neon 主機>/neondb?sslmode=require（直接連線，不要用 -pooler）
+        sync: false
+      - key: DB_USERNAME
+        sync: false
+      - key: DB_PASSWORD
+        sync: false
+      # 綠界「測試」環境的金鑰（#72）。金流、物流、電子發票各有一組，不能共用；正式金鑰絕對不要填在 staging（#85）
+      # 值從綠界公開的測試介接資訊頁複製，在 Render 網頁上填
+      # 物流用 C2C 店到店（#149），要填 C2C 的測試特店 2000933，不是 B2C 的那組
+      - key: ECPAY_PAYMENT_MERCHANT_ID
+        sync: false
+      - key: ECPAY_PAYMENT_HASH_KEY
+        sync: false
+      - key: ECPAY_PAYMENT_HASH_IV
+        sync: false
+      - key: ECPAY_LOGISTICS_MERCHANT_ID
+        sync: false
+      - key: ECPAY_LOGISTICS_HASH_KEY
+        sync: false
+      - key: ECPAY_LOGISTICS_HASH_IV
+        sync: false
+      - key: ECPAY_INVOICE_MERCHANT_ID
+        sync: false
+      - key: ECPAY_INVOICE_HASH_KEY
+        sync: false
+      - key: ECPAY_INVOICE_HASH_IV
+        sync: false

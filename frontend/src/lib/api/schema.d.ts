@@ -593,13 +593,24 @@ export interface paths {
         put?: never;
         /**
          * 付款結果通知（ReturnURL）
-         * @description 綠界在付款完成後 server-to-server 呼叫（#18）。後端必須：
-         *     1. 驗 `CheckMacValue`，不符就回 `0|CheckMacValue Error`
-         *     2. 比對 `MerchantTradeNo` 與 `TradeAmt` 和我方紀錄一致（#19）
-         *     3. 用 `TradeNo` 的 UNIQUE 限制擋重複通知（重複通知仍回 `1|OK`）
-         *     4. 訂單已取消卻收到付款要另外處理（#22）
+         * @description 綠界在付款後 server-to-server 呼叫（#18）。**依序**處理：
          *
-         *     處理成功一律回 HTTP 200 + 純文字 `1|OK`，否則綠界會重送。
+         *     1. 驗 `CheckMacValue`（SHA256）。不符 → 回 400 `0|CheckMacValue Error`，不做任何事。
+         *     2. 用 `MerchantTradeNo` 找 `payments.merchant_trade_no`（每次付款一筆，#148）。
+         *        找不到 → 記錄並告警，回 400 `0|Order Not Found`（綠界會重送，後台也看得到這筆通知失敗，方便對帳）。
+         *     3. **`SimulatePaid=1`** → 這是綠界測試後台的「模擬付款」，`RtnCode` 雖然是 1 但**沒有真的付款**。
+         *        只記錄，**不改付款和訂單狀態**，回 `1|OK`。
+         *     4. **`RtnCode≠1`** → 付款失敗或待確認（例如 `10300066`）。`payments.status` 設 `FAILED`，
+         *        **不改訂單狀態、不出貨**，回 `1|OK`。使用者可以重新付款（新的 `MerchantTradeNo`）。
+         *     5. `TradeAmt` 必須等於 `payments.amount`（#19）。不符 → 不標記已付款，記錄並告警、人工處理，回 `1|OK`。
+         *     6. 這筆付款已經是 `PAID`（重複通知）→ 不再處理，直接回 `1|OK`。`payments.trade_no` 的 UNIQUE 限制是最後一道防線。
+         *     7. 訂單已取消卻收到付款 → 走 #22 的流程（不自動恢復訂單）。
+         *     8. 以上都通過 → 呼叫訂單狀態功能標記已付款（#69），存 `TradeNo`、`PaymentDate`、`PaymentType` 和通知原文，回 `1|OK`。
+         *
+         *     步驟 3～8 要在**同一個 transaction** 裡完成。
+         *
+         *     綠界沒收到 `1|OK` 會每 5～15 分鐘重送、當天最多 4 次。
+         *     **不要只靠這個通知**：付款結果頁和排程（#21）在需要時用綠界查詢訂單 API 確認。
          */
         post: operations["ecpayPaymentNotify"];
         delete?: never;
@@ -620,6 +631,20 @@ export interface paths {
         /**
          * 超商電子地圖選完門市（ServerReplyURL）
          * @description 使用者在綠界地圖選好門市後，綠界讓**瀏覽器** POST 到這裡；後端轉成 query string 302 導回前端結帳頁。
+         *
+         *     **這個回傳沒有 `CheckMacValue`**（綠界文件的回傳欄位就沒有簽章），任何網站都能讓使用者的瀏覽器送一個假的過來。
+         *     所以內容一律當成**使用者輸入**（#145）：
+         *
+         *     - 不驗章、不需要登入。這是從綠界網域跨站 POST 過來的，`SameSite=Lax` 的登入 cookie **不會帶上**，
+         *       所以這裡也**不能**依賴登入狀態或寫入資料庫，只做轉址。
+         *     - 只接受我們開放的物流子類型（C2C：`UNIMARTC2C`、`FAMIC2C`、`HILIFEC2C`、`OKMARTC2C`），轉成 `method`。其他值 → 400。
+         *     - `CVSStoreID` 只能是 1～6 碼英數字，否則 400。
+         *     - **7-ELEVEN 不會回傳門市名稱、地址、電話**，只有代號（#144）。
+         *     - 轉址目標**固定**是前端的相對路徑 `/checkout`，不可以用請求裡的任何欄位（包括 `ExtraData`）決定轉去哪裡。
+         *       query string 的值都要 URL encode。
+         *     - 前端顯示門市名稱、地址時當成**純文字**（不可用 `dangerouslySetInnerHTML`）。
+         *     - 門市資料真正被信任是在建立物流單（#76）時：綠界會再驗 `ReceiverStoreID`。
+         *       建立訂單（#17）時要再檢查一次格式，且 `method` 必須和門市的超商一致。
          */
         post: operations["ecpayCvsMapReply"];
         delete?: never;
@@ -639,7 +664,27 @@ export interface paths {
         put?: never;
         /**
          * 物流狀態通知
-         * @description 綠界在物流狀態改變時呼叫（到店、取貨、退回）。驗 `CheckMacValue` 後更新 `shipments.status`，回 `1|OK`。
+         * @description 綠界在物流狀態改變時 server-to-server 呼叫（#76）。**依序**處理：
+         *
+         *     1. 驗 `CheckMacValue`（**MD5**，和金流不同）。不符 → 回 400 `0|CheckMacValue Error`。
+         *     2. 用 `AllPayLogisticsID` 找 `shipments.logistics_id`。找不到 → 記錄並告警，回 400 `0|Shipment Not Found`。
+         *     3. 依 `RtnCode` 對應到 `shipments.status`（C2C 代碼，完整表見 `docs/ecpay/README.md`）：
+         *
+         *        | 狀態 | 7-ELEVEN | 全家、萊爾富、OK | `shipments.status` |
+         *        |---|---|---|---|
+         *        | 送達物流中心 | 2030 | 3024 | `SHIPPED` |
+         *        | 到店 | 2073 | 3018 | `ARRIVED` |
+         *        | 二次進店 | 2098 | — | `ARRIVED` |
+         *        | 已取貨 | 2067 | 3022 | `PICKED_UP` |
+         *        | 逾期未取 | 2074 | 3020 | `RETURNED` |
+         *
+         *        表上沒有的代碼 → 只記錄，不改狀態，回 `1|OK`。
+         *     4. **狀態只能往前走**（`SHIPPED` → `ARRIVED` → `PICKED_UP`／`RETURNED`）。
+         *        重複或比較舊的通知（例如已取貨後才收到到店）→ 只記錄，不改狀態。
+         *     5. 回 `1|OK`。
+         *
+         *     綠界沒收到 `1|OK` 會重送，三次後改隔天，持續三天。
+         *     **測試環境不會送物流狀態通知**，只能用自己組的假通知測試。
          */
         post: operations["ecpayLogisticsNotify"];
         delete?: never;
@@ -2073,7 +2118,7 @@ export interface operations {
                     "text/plain": string;
                 };
             };
-            /** @description 驗章失敗 */
+            /** @description 驗章失敗，或找不到這筆付款 */
             400: {
                 headers: {
                     [name: string]: unknown;
@@ -2105,7 +2150,7 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description 參數不完整 */
+            /** @description 參數不完整、物流子類型不是我們開放的、或門市代號格式不對 */
             400: {
                 headers: {
                     [name: string]: unknown;
@@ -2138,7 +2183,7 @@ export interface operations {
                     "text/plain": string;
                 };
             };
-            /** @description 驗章失敗 */
+            /** @description 驗章失敗，或找不到這筆出貨 */
             400: {
                 headers: {
                     [name: string]: unknown;

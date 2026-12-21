@@ -1,0 +1,21 @@
+# docker build 時不要送進映像檔的東西（類似 .gitignore，但給 Docker 用）
+# 少送東西 build 比較快，也避免把本機的編譯結果或密碼檔帶進映像檔
+
+# 本機編譯結果：映像檔裡會自己重新編譯
+target/
+
+# 密碼檔
+.env
+.env.*
+
+# 編輯器與系統檔
+.idea/
+.vscode/
+*.iml
+.DS_Store
+Thumbs.db
+
+# 映像檔用不到
+Dockerfile
+.dockerignore
+HELP.md
