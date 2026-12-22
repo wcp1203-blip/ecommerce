@@ -439,6 +439,12 @@ paths:
       description: |
         只有 `PENDING_PAYMENT` 且未逾時的訂單可以付款。
         付款失敗或中途離開，可以再呼叫一次重新付款（每次產生新的 `payments` 紀錄與 `MerchantTradeNo`）。
+
+        表單裡的網址都從後端設定 `FRONTEND_URL` 組成，不看請求的 Host：
+        - `ReturnURL` = `{FRONTEND_URL}/api/ecpay/payment/notify`，經前端的 `/api` 轉給後端（和選門市的 `ServerReplyURL` 一樣）
+        - `ClientBackURL` = `{FRONTEND_URL}/orders/{orderNo}/result`
+
+        後端沒設定金流金鑰（`ECPAY_PAYMENT_*`）時回 502 `ECPAY_ERROR`。
       responses:
         '200':
           description: 要自動送出的表單
@@ -446,8 +452,14 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/EcpayForm' }
         '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
         '409': { $ref: '#/components/responses/InvalidOrderState' }
+        '502':
+          description: 付款功能未啟用（`code` = `ECPAY_ERROR`）
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
 
   /orders/{orderNo}/cancel:
     parameters:
@@ -871,10 +883,15 @@ paths:
             text/plain:
               schema: { type: string, examples: ['1|OK'] }
         '400':
-          description: 驗章失敗，或找不到這筆付款
+          description: 驗章失敗、不是我們的特店編號，或找不到這筆付款
           content:
             text/plain:
-              schema: { type: string, examples: ['0|CheckMacValue Error', '0|Order Not Found'] }
+              schema: { type: string, examples: ['0|CheckMacValue Error', '0|Order Not Found', '0|MerchantID Error'] }
+        '503':
+          description: 付款功能未啟用（沒設金鑰），讓綠界之後重送
+          content:
+            text/plain:
+              schema: { type: string, examples: ['0|Service Unavailable'] }
 
   /ecpay/logistics/cvs-map-reply:
     post:

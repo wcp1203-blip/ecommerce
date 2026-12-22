@@ -114,7 +114,7 @@ sequenceDiagram
 | `TotalAmount` | 整數，新台幣 | `orders.total`，**從資料庫取**，不信任前端 |
 | `TradeDesc` | 最多 200 字，不要特殊字元 | 固定字串 |
 | `ItemName` | 最多 400 字，多項用 `#` 分隔；**超過會被截斷，可能變亂碼導致驗章失敗** | 品名組好後截到 400 字內 |
-| `ReturnURL` | server 通知網址 | `https://<api 網域>/ecpay/payment/notify` |
+| `ReturnURL` | server 通知網址 | `{FRONTEND_URL}/api/ecpay/payment/notify`（經前端 `/api` 轉給後端） |
 | `ChoosePayment` | `Credit`（信用卡） | 固定 `Credit`，不要用 `ALL` |
 | `EncryptType` | 固定 `1` | |
 | `OrderResultURL` | 付款後**瀏覽器** POST 回來的網址，**不能當付款依據** | 選填，見下方 |
