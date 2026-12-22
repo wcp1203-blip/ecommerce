@@ -51,3 +51,7 @@ services:
         sync: false
       - key: ECPAY_INVOICE_HASH_IV
         sync: false
+      # 前端網址（不要結尾的 /），綠界導回瀏覽器用：付款完回 /orders/{orderNo}/result、選完門市回 /api/ecpay/logistics/cvs-map-reply（#24、#70）
+      # staging 填 staging 前端的網址；沒設時是 http://localhost:3000，綠界會把使用者導去 localhost
+      - key: FRONTEND_URL
+        sync: false
