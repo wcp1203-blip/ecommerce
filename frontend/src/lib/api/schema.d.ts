@@ -317,13 +317,16 @@ export interface paths {
          * @description 只有 `PENDING_PAYMENT` 且未逾時的訂單可以付款。
          *     付款失敗或中途離開，可以再呼叫一次重新付款（每次產生新的 `payments` 紀錄與 `MerchantTradeNo`）。
          *
-         *     表單裡的導回網址（前端 #70 依這個做付款結果頁）：
+         *     表單裡的網址都從後端設定 `FRONTEND_URL`（環境變數，例如 `https://flover.tw`）組成，
+         *     **不可以用請求裡的 Origin、Host 等 header 組**。前端 #70 依這個做付款結果頁：
+         *     - `ReturnURL`（付款結果通知）：`{FRONTEND_URL}/api/ecpay/payment/notify`，經前端的 `/api` 轉給後端（和選門市的 `ServerReplyURL` 一樣）。
          *     - `ClientBackURL`（綠界付款頁的「返回商店」、付款完成後的按鈕）：`{FRONTEND_URL}/orders/{orderNo}/result`。
-         *       `FRONTEND_URL` 是環境變數（例如 `https://flover.tw`），**不可以用請求裡的 Origin、Host 等 header 組**。
          *     - `OrderResultURL`：先不設定（綠界建議測試階段不設，見 docs/ecpay/README.md）。
          *     - 付款結果以 `ReturnURL`（`/ecpay/payment/notify`）為準；付款結果頁只輪詢 `getMyOrder`，不看網址上的任何參數。
          *
          *     `action` 一定是綠界的網址，前端只會把表單送到 `https://payment(-stage).ecpay.com.tw`，其他網址會拒絕。
+         *
+         *     後端沒設定金流金鑰（`ECPAY_PAYMENT_*`）或訂單功能還沒就緒時回 502 `ECPAY_ERROR`。
          */
         post: operations["createPaymentForm"];
         delete?: never;
@@ -1670,8 +1673,18 @@ export interface operations {
                 };
             };
             401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
             409: components["responses"]["InvalidOrderState"];
+            /** @description 付款功能未啟用（`code` = `ECPAY_ERROR`） */
+            502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
         };
     };
     cancelMyOrder: {
@@ -2159,8 +2172,17 @@ export interface operations {
                     "text/plain": string;
                 };
             };
-            /** @description 驗章失敗，或找不到這筆付款 */
+            /** @description 驗章失敗、不是我們的特店編號，或找不到這筆付款 */
             400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/plain": string;
+                };
+            };
+            /** @description 付款功能未啟用（沒設金鑰），讓綠界之後重送 */
+            503: {
                 headers: {
                     [name: string]: unknown;
                 };
