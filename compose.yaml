@@ -23,5 +23,23 @@ services:
       timeout: 3s
       retries: 10
 
+  # 登入 session（#40）、之後的熱門排行（#41）。
+  # 用 Valkey（Redis 的開源分支，指令相容），和 staging 的 Render Key Value 一樣，避免本機正常、雲端出錯
+  redis:
+    image: valkey/valkey:8-alpine
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:${REDIS_PORT:-6379}:6379"
+    volumes:
+      # 開啟 AOF 存檔，重開容器後本機的登入狀態還在
+      - redis-data:/data
+    command: ["valkey-server", "--appendonly", "yes"]
+    healthcheck:
+      test: ["CMD", "valkey-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
 volumes:
   postgres-data:
+  redis-data:
