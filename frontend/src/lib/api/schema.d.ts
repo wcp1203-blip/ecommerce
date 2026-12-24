@@ -153,7 +153,8 @@ export interface paths {
         put?: never;
         /**
          * 加入購物車
-         * @description 購物車已有同一個規格時，數量**相加**。
+         * @description 購物車已有同一個規格時，數量**相加**。相加後超過 99 件回 400（`errors[0].field` = `quantity`）。
+         *     找不到規格或商品不在上架中回 404；規格停用或庫存不夠回 409，`items[].available` 是目前最多能買幾件。
          */
         post: operations["addCartItem"];
         delete?: never;
@@ -172,7 +173,10 @@ export interface paths {
             cookie?: never;
         };
         get?: never;
-        /** 修改數量 */
+        /**
+         * 修改數量
+         * @description 把數量**設成**指定的值（不是相加）。購物車裡沒有這個規格，或商品已不在上架中回 404。
+         */
         put: operations["setCartItemQuantity"];
         post?: never;
         /**
