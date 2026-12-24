@@ -153,7 +153,8 @@ export interface paths {
         put?: never;
         /**
          * 加入購物車
-         * @description 購物車已有同一個規格時，數量**相加**。
+         * @description 購物車已有同一個規格時，數量**相加**。相加後超過 99 件回 400（`errors[0].field` = `quantity`）。
+         *     找不到規格或商品不在上架中回 404；規格停用或庫存不夠回 409，`items[].available` 是目前最多能買幾件。
          */
         post: operations["addCartItem"];
         delete?: never;
@@ -172,7 +173,10 @@ export interface paths {
             cookie?: never;
         };
         get?: never;
-        /** 修改數量 */
+        /**
+         * 修改數量
+         * @description 把數量**設成**指定的值（不是相加）。購物車裡沒有這個規格，或商品已不在上架中回 404。
+         */
         put: operations["setCartItemQuantity"];
         post?: never;
         /**
@@ -268,7 +272,9 @@ export interface paths {
         /**
          * 從購物車建立訂單
          * @description 用**目前購物車內容**與後端當下價格建立訂單（前端不傳價格），在同一個 DB transaction 內扣庫存（#20）。
-         *     成功後清空購物車，訂單狀態 `PENDING_PAYMENT`，並設定 `expiresAt`（逾時自動取消，#21）。
+         *     成功後清空購物車，訂單狀態 `PENDING_PAYMENT`，並設定 `expiresAt`（下單後 30 分鐘）。
+         *     逾時後不能再付款；再過 15 分鐘寬限時間仍未付款，會自動取消並回補庫存（#21）。
+         *     購物車有任何品項庫存不足、已下架或停用時整張訂單不成立，`items` 一次列出所有有問題的品項。
          *     接著呼叫 `createPaymentForm` 導去綠界付款。
          */
         post: operations["createOrder"];
@@ -764,6 +770,10 @@ export interface components {
                 /** @description 目前可購買數量 */
                 available: number;
             }[];
+            /** @description 後端算出的新總額（`TOTAL_CHANGED` 時） */
+            total?: number;
+            /** @description 商品金額上限（`ORDER_TOO_LARGE` 時） */
+            limit?: number;
         };
         PageMetadata: {
             size: number;
@@ -961,7 +971,10 @@ export interface components {
          */
         OrderStatus: "PENDING_PAYMENT" | "PAID" | "SHIPPED" | "COMPLETED" | "CANCELLED" | "REFUNDED";
         Recipient: {
-            /** @description 收件人姓名（綠界物流限制：中文 2–5 字或英文 4–10 字，後端會再驗） */
+            /**
+             * @description 收件人姓名，要和證件相同（超商取貨會核對）。綠界物流限制（#146）：
+             *     中文 2–5 字，或英文字母 4–10 字（含中間的空格），不能有數字、符號、emoji，也不能中英混合。不符合回 400。
+             */
             name: string;
             phone: components["schemas"]["MobilePhone"];
             /** Format: email */
@@ -1620,7 +1633,8 @@ export interface operations {
              * @description 無法建立訂單，看 `code`：
              *     - `CART_EMPTY`：購物車是空的
              *     - `OUT_OF_STOCK`：有品項庫存不足（`items` 列出哪些）
-             *     - `TOTAL_CHANGED`：價格或運費變了，和 `expectedTotal` 不符，請重新顯示結帳頁
+             *     - `TOTAL_CHANGED`：價格或運費變了，和 `expectedTotal` 不符，請重新顯示結帳頁（`total` 是後端算出的新總額）
+             *     - `ORDER_TOO_LARGE`：商品金額超過超商取貨上限（`limit`，目前 20,000 元，#149），請分成多筆訂單
              */
             409: {
                 headers: {

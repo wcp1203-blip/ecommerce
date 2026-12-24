@@ -24,6 +24,10 @@ public enum ErrorCode {
 	NO_ACTIVE_VARIANT(HttpStatus.CONFLICT),
 	OUT_OF_STOCK(HttpStatus.CONFLICT),
 	INVALID_ORDER_STATE(HttpStatus.CONFLICT),
+	CART_EMPTY(HttpStatus.CONFLICT),
+	TOTAL_CHANGED(HttpStatus.CONFLICT),
+	/** 商品金額超過超商取貨上限（#149） */
+	ORDER_TOO_LARGE(HttpStatus.CONFLICT),
 
 	/** 太多次請求（#58、#140），回應會帶 Retry-After header */
 	RATE_LIMITED(HttpStatus.TOO_MANY_REQUESTS),
