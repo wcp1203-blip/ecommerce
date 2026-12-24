@@ -113,15 +113,15 @@ flowchart LR
 
 | ID | 類別 | 威脅 | 對策 | 狀態 |
 |---|---|---|---|---|
-| S-1 | 冒充 | 猜密碼、撞庫登入別人的帳號 | BCrypt 雜湊（#13）、登入失敗 rate limit（#58）、Cloudflare WAF（#84） | 🟡 |
+| S-1 | 冒充 | 猜密碼、撞庫登入別人的帳號 | BCrypt 雜湊（#13）、登入失敗 rate limit：每個 IP、每個 Email 各自計算（#58）、Cloudflare WAF（#84） | 🟡 |
 | S-2 | 冒充 | 偷 session cookie（XSS、竊聽） | cookie `HttpOnly`＋`Secure`＋`SameSite=Lax`（#13）、全站 HTTPS（#32）、CSP（#84） | 🟡 |
 | S-3 | 冒充 | Session fixation：攻擊者先塞 session ID 給客人 | 登入成功後換新的 session ID（#13） | 🟡 |
 | T-1 | 竄改 | CSRF：誘導已登入的客人在不知情下下單、改資料 | `XSRF-TOKEN` cookie＋`X-XSRF-TOKEN` header；不開 CORS（#132） | ✅ #132 |
 | T-2 | 竄改 | 改請求裡的價格或數量 | 後端一律用資料庫價格重算總額（#17）；欄位驗證（#102） | 🟡 |
 | I-1 | 洩漏 | **IDOR**：改網址的 id 看別人的訂單或個資 | 查詢一律帶登入者 id、別人的資料回 404（[#60 規則](https://github.com/wcp1203-blip/ecommerce/issues/60)）；兩帳號互測（#71、#80） | 🟡 |
-| I-2 | 洩漏 | 帳號列舉：註冊回 `EMAIL_TAKEN`，可以試出誰是會員 | 登入失敗不區分「帳號不存在／密碼錯」（`INVALID_CREDENTIALS`）；註冊的列舉風險接受，但要加 rate limit | 🔴 [G-6](#待補的缺口) |
+| I-2 | 洩漏 | 帳號列舉：註冊回 `EMAIL_TAKEN`，可以試出誰是會員 | 登入失敗不區分「帳號不存在／密碼錯」（`INVALID_CREDENTIALS`）；註冊的列舉風險接受，但每個 IP 限制註冊次數（#140） | 🟡 |
 | I-3 | 洩漏 | 錯誤訊息露出 stack trace、SQL | 統一錯誤格式（#56）；401／403 只回固定字串（#132） | 🟡／✅ #132 |
-| D-1 | 阻斷 | 大量搜尋、註冊拖垮服務 | 分頁上限 100、搜尋字 100 字（#102）；Cloudflare rate limiting（#84）；註冊 rate limit | 🟡／🔴 [G-6](#待補的缺口) |
+| D-1 | 阻斷 | 大量搜尋、註冊拖垮服務 | 分頁上限 100、搜尋字 100 字（#102）；Cloudflare rate limiting（#84）；註冊 rate limit（#140） | 🟡 |
 | E-1 | 權限 | 一般會員呼叫後台 API | `/admin/**` 限 ADMIN；其他路徑預設要登入（#132） | ✅ #132 |
 | E-2 | 權限 | 註冊時在請求裡偷塞 `role: ADMIN` | 註冊只接受明確欄位、不接受 `role`；ADMIN 只能由資料庫手動指定 | 🔴 [G-4](#待補的缺口) |
 
@@ -222,6 +222,6 @@ flowchart LR
 
 ## 假設與尚未決定的事
 
-- **登入方式**（#46）：session 存在 PostgreSQL（Spring Session JDBC）或 Redis 都適用上面的分析。若最後選 Redis，要另外加上「Redis 連線加密、設密碼、不對外開放」。
+- **登入方式**（#46，2026-12-21 定案）：server 端 session，用 Spring Session 存在 **Redis**（#40）。上面的分析都適用；另外 Redis 要**設密碼、連線加密（TLS）、不對外開放**，否則拿到 Redis 就能偷走或偽造所有人的登入狀態。
 - **網域**（#8）：目前假設前後端同網域（`/api` 轉址，#62），所以不開 CORS。若改成跨網域，T-1、S-2 要重新評估。
 - **staging 部署**：目前在 Render，之後搬到 k3s（#105）。搬遷時依 #118 的架構重新確認 E-5。

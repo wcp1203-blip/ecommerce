@@ -17,6 +17,7 @@ import jakarta.validation.constraints.NotBlank;
 
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.boot.webmvc.test.autoconfigure.WebMvcTest;
 import org.springframework.context.annotation.Import;
 import org.springframework.http.MediaType;
@@ -34,6 +35,8 @@ import org.springframework.web.bind.annotation.RestController;
  * 只起 Web 層（@WebMvcTest），不需要資料庫。
  */
 @WebMvcTest(controllers = GlobalExceptionHandlerTests.ErrorTestController.class)
+// 這裡只測錯誤格式，不測權限：關掉 Spring Security 的 filter，請求才到得了 Controller
+@AutoConfigureMockMvc(addFilters = false)
 // 測試類別裡的巢狀類別不會被自動掃描，要明確 import
 @Import(GlobalExceptionHandlerTests.ErrorTestController.class)
 class GlobalExceptionHandlerTests {

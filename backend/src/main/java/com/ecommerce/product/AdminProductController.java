@@ -23,7 +23,7 @@ import org.springframework.web.bind.annotation.RestController;
  * 後台商品管理 API（openapi.yaml 的 Admin Products 標籤，圖片相關的在 #12）。
  *
  * <p>
- * ⚠️ 目前還沒有權限檢查：等張的 #14 把 /admin/** 限制成 ADMIN 之後才能部署上線。
+ * 只有 ADMIN 能呼叫：由 SecurityConfig 的 {@code /admin/**} 規則在進到這裡之前檢查（#14）。
  */
 @RestController
 @RequestMapping("/admin")

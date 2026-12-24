@@ -5,6 +5,7 @@ import static org.hamcrest.Matchers.contains;
 import static org.hamcrest.Matchers.containsInAnyOrder;
 import static org.hamcrest.Matchers.greaterThan;
 import static org.hamcrest.Matchers.nullValue;
+import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.user;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
@@ -14,6 +15,8 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 import java.sql.Timestamp;
 import java.time.Instant;
+
+import jakarta.servlet.http.Cookie;
 
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -25,12 +28,13 @@ import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.ResultActions;
+import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
 
 import com.ecommerce.TestcontainersConfiguration;
 
 /**
  * 後台商品 API 整合測試（#11）。和 ProductApiTests 一樣打到 Testcontainers 的真 PostgreSQL。
- * 權限檢查等 #14 再補測試。
+ * 權限檢查（只有 ADMIN 能用）由 SecurityConfigTests 負責。
  */
 @SpringBootTest
 @AutoConfigureMockMvc
@@ -64,7 +68,7 @@ class AdminProductApiTests {
 			.andExpect(jsonPath("$.createdAt").isNotEmpty());
 
 		// 真的有存進資料庫
-		mvc.perform(get("/admin/products/1"))
+		mvc.perform(asAdmin(get("/admin/products/1")))
 			.andExpect(status().isOk())
 			.andExpect(jsonPath("$.name").value("黑色 T 恤"));
 	}
@@ -181,7 +185,7 @@ class AdminProductApiTests {
 
 	@Test
 	void missingProductIsNotFound() throws Exception {
-		mvc.perform(get("/admin/products/999"))
+		mvc.perform(asAdmin(get("/admin/products/999")))
 			.andExpect(status().isNotFound())
 			.andExpect(jsonPath("$.code").value("NOT_FOUND"));
 		patchJson("/admin/products/999", """
@@ -206,7 +210,7 @@ class AdminProductApiTests {
 			.andExpect(jsonPath("$.version").value(0));
 
 		// 後台詳細頁看得到，停用的規格也會列出
-		mvc.perform(get("/admin/products/" + id))
+		mvc.perform(asAdmin(get("/admin/products/" + id)))
 			.andExpect(jsonPath("$.variants[*].sku", contains("TEE-M")));
 	}
 
@@ -313,7 +317,7 @@ class AdminProductApiTests {
 		image(tee, "https://img.example/a.jpg", 1);
 		product("草稿", "draft", "DRAFT", "2026-01-02T00:00:00Z"); // 還沒有任何規格
 
-		mvc.perform(get("/admin/products"))
+		mvc.perform(asAdmin(get("/admin/products")))
 			.andExpect(status().isOk())
 			.andExpect(jsonPath("$.page.totalElements").value(2))
 			// 最近修改的在前
@@ -336,16 +340,16 @@ class AdminProductApiTests {
 		variant(cap, "CAP-001", 300, 1, true);
 		product("舊款 T 恤", "old-tee", "ARCHIVED", "2026-01-03T00:00:00Z");
 
-		mvc.perform(get("/admin/products").param("status", "DRAFT"))
+		mvc.perform(asAdmin(get("/admin/products").param("status", "DRAFT")))
 			.andExpect(jsonPath("$.content[*].slug", contains("cap")));
-		mvc.perform(get("/admin/products").param("q", "t 恤"))
+		mvc.perform(asAdmin(get("/admin/products").param("q", "t 恤")))
 			.andExpect(jsonPath("$.content[*].slug", contains("old-tee", "black-tee")));
 		// 用 SKU 搜尋，不分大小寫
-		mvc.perform(get("/admin/products").param("q", "cap-0"))
+		mvc.perform(asAdmin(get("/admin/products").param("q", "cap-0")))
 			.andExpect(jsonPath("$.content[*].slug", contains("cap")));
-		mvc.perform(get("/admin/products").param("q", "t 恤").param("status", "ARCHIVED"))
+		mvc.perform(asAdmin(get("/admin/products").param("q", "t 恤").param("status", "ARCHIVED")))
 			.andExpect(jsonPath("$.content[*].slug", contains("old-tee")));
-		mvc.perform(get("/admin/products").param("status", "SOLD_OUT"))
+		mvc.perform(asAdmin(get("/admin/products").param("status", "SOLD_OUT")))
 			.andExpect(status().isBadRequest());
 	}
 
@@ -357,19 +361,34 @@ class AdminProductApiTests {
 				""")
 			.andExpect(status().isCreated());
 
-		mvc.perform(get("/admin/products"))
+		mvc.perform(asAdmin(get("/admin/products")))
 			.andExpect(jsonPath("$.content[*].slug", contains("new", "old")))
 			.andExpect(jsonPath("$.content[0].id", greaterThan(1)));
 	}
 
 	// ───────────── 小工具 ─────────────
 
+	/**
+	 * /admin/** 限 ADMIN（SecurityConfig）：user(...).roles("ADMIN") 模擬已登入的管理員。權限本身在 SecurityConfigTests
+	 * 測，這裡只測商品邏輯。
+	 *
+	 * <p>
+	 * CSRF 照真正前端的做法：先打一次 API 拿 XSRF-TOKEN cookie，再把值放進 X-XSRF-TOKEN header。 不用 Spring Security 的
+	 * csrf() 測試工具：它會把共用測試環境裡的 CSRF 設定換成假的，之後跑的 SecurityConfigTests 就拿不到 cookie。
+	 */
+	private MockHttpServletRequestBuilder asAdmin(MockHttpServletRequestBuilder request) throws Exception {
+		Cookie token = mvc.perform(get("/products")).andReturn().getResponse().getCookie("XSRF-TOKEN");
+		return request.with(user("admin@example.com").roles("ADMIN"))
+			.cookie(token)
+			.header("X-XSRF-TOKEN", token.getValue());
+	}
+
 	private ResultActions postJson(String url, String json) throws Exception {
-		return mvc.perform(post(url).contentType(MediaType.APPLICATION_JSON).content(json));
+		return mvc.perform(asAdmin(post(url).contentType(MediaType.APPLICATION_JSON).content(json)));
 	}
 
 	private ResultActions patchJson(String url, String json) throws Exception {
-		return mvc.perform(patch(url).contentType(MediaType.APPLICATION_JSON).content(json));
+		return mvc.perform(asAdmin(patch(url).contentType(MediaType.APPLICATION_JSON).content(json)));
 	}
 
 	private long product(String name, String slug, String status) {

@@ -1,5 +1,6 @@
 package com.ecommerce.common.error;
 
+import java.net.URI;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -43,21 +44,37 @@ public class GlobalExceptionHandler extends ResponseEntityExceptionHandler {
 	private static final Logger log = LoggerFactory.getLogger(GlobalExceptionHandler.class);
 
 	@ExceptionHandler(ApiException.class)
-	ResponseEntity<ProblemDetail> handleApiException(ApiException ex) {
-		return ResponseEntity.status(ex.getCode().status()).body(ex.toProblemDetail());
+	ResponseEntity<ProblemDetail> handleApiException(ApiException ex, HttpServletRequest request) {
+		ProblemDetail problem = ex.toProblemDetail();
+		// Spring Boot 4.2 起不再自動填 instance，這裡自己補上發生錯誤的路徑
+		if (problem.getInstance() == null) {
+			problem.setInstance(instanceOf(request));
+		}
+		return ResponseEntity.status(ex.getCode().status()).body(problem);
+	}
+
+	/** 請求的路徑（不含 query string，避免把搜尋字串等使用者輸入原樣放進錯誤回應）。 */
+	private static URI instanceOf(HttpServletRequest request) {
+		try {
+			return URI.create(request.getRequestURI());
+		}
+		catch (IllegalArgumentException ex) {
+			return null;
+		}
 	}
 
 	/** JPA 樂觀鎖：送來的 version 和資料庫不一致，代表別人先改過了。 */
 	@ExceptionHandler(ObjectOptimisticLockingFailureException.class)
-	ResponseEntity<ProblemDetail> handleOptimisticLock(ObjectOptimisticLockingFailureException ex) {
-		return handleApiException(new ApiException(ErrorCode.VERSION_CONFLICT, "資料已被其他人修改，請重新整理後再試"));
+	ResponseEntity<ProblemDetail> handleOptimisticLock(ObjectOptimisticLockingFailureException ex,
+			HttpServletRequest request) {
+		return handleApiException(new ApiException(ErrorCode.VERSION_CONFLICT, "資料已被其他人修改，請重新整理後再試"), request);
 	}
 
 	/** 沒有預期到的錯誤：完整錯誤寫進 log 方便除錯，回應只說伺服器錯誤，避免洩漏內部資訊。 */
 	@ExceptionHandler(Exception.class)
 	ResponseEntity<ProblemDetail> handleUnexpected(Exception ex, HttpServletRequest request) {
 		log.error("未處理的例外：{} {}", request.getMethod(), request.getRequestURI(), ex);
-		return handleApiException(new ApiException(ErrorCode.INTERNAL_ERROR, "伺服器發生錯誤，請稍後再試"));
+		return handleApiException(new ApiException(ErrorCode.INTERNAL_ERROR, "伺服器發生錯誤，請稍後再試"), request);
 	}
 
 	/** @Valid @RequestBody 驗證失敗，例如必填欄位沒填。 */

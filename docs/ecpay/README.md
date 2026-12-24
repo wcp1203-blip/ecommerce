@@ -68,7 +68,7 @@ CheckMacValue 的步驟（[金流](https://developers.ecpay.com.tw/2902/)、[物
 
 ### 測試物流
 
-- 測試環境的電子地圖**不會跳出真的地圖**，直接帶固定門市：7-ELEVEN `131386`、全家 `006598`、OK `1328`。
+- 測試環境的電子地圖**不會跳出真的地圖**，直接帶固定門市（2026-12-22 實測：7-ELEVEN `238669` 經貿、全家 `002816` 板橋板農店、萊爾富要按「確定門市」）。OK 顯示「OK超商暫停服務」。
 - 測試環境**沒有物流狀態通知**：到店、取貨等通知只有正式環境出貨才會收到。#76 只能先用假資料測。
 
 ### 測試發票
@@ -114,7 +114,7 @@ sequenceDiagram
 | `TotalAmount` | 整數，新台幣 | `orders.total`，**從資料庫取**，不信任前端 |
 | `TradeDesc` | 最多 200 字，不要特殊字元 | 固定字串 |
 | `ItemName` | 最多 400 字，多項用 `#` 分隔；**超過會被截斷，可能變亂碼導致驗章失敗** | 品名組好後截到 400 字內 |
-| `ReturnURL` | server 通知網址 | `https://<api 網域>/ecpay/payment/notify` |
+| `ReturnURL` | server 通知網址 | `{FRONTEND_URL}/api/ecpay/payment/notify`（經前端 `/api` 轉給後端） |
 | `ChoosePayment` | `Credit`（信用卡） | 固定 `Credit`，不要用 `ALL` |
 | `EncryptType` | 固定 `1` | |
 | `OrderResultURL` | 付款後**瀏覽器** POST 回來的網址，**不能當付款依據** | 選填，見下方 |
@@ -190,10 +190,11 @@ sequenceDiagram
 |---|---|---|
 | 怎麼寄 | 貨送到超商**物流中心**，有收貨時段（7-ELEVEN 週一～六 8:00～14:00） | 店家拿到**任一門市**寄件 |
 | 事前要求 | 全家、7-ELEVEN 要先通過「**測標**」，沒過寄件會被退回、運費自付 | 無 |
-| 支援超商 | 7-ELEVEN、全家、萊爾富（**沒有 OK**） | 7-ELEVEN、全家、萊爾富、OK |
+| 支援超商 | 7-ELEVEN、全家、萊爾富（**沒有 OK**） | 7-ELEVEN、全家、萊爾富（OK **暫停服務**，見下方） |
 | 未取件 | 退回物流中心 | 退回寄件門市，**寄件人要帶身分證領回**（所以寄件人不能填公司名） |
 
-**決定用 C2C**（2026-12-18，#149）：四家超商都開放，物流子類型用右欄，測試特店 `2000933`。寄件人要填真實姓名，申請綠界商家時要開通 C2C 店到店（#1、#2）。
+**決定用 C2C**（2026-12-18，#149）：物流子類型用右欄，測試特店 `2000933`。
+原本四家都開放，但 2026-12-22 查證 OK 超商 C2C 暫停服務（綠界 C2C 文件只列三家，測試環境 OK 地圖顯示「OK超商暫停服務」），**先不開放 `CVS_OK`**。寄件人要填真實姓名，申請綠界商家時要開通 C2C 店到店（#1、#2）。
 
 ### 子類型對照
 
@@ -202,14 +203,15 @@ sequenceDiagram
 | `CVS_711` | `UNIMART` | `UNIMARTC2C` |
 | `CVS_FAMILY` | `FAMI` | `FAMIC2C` |
 | `CVS_HILIFE` | `HILIFE` | `HILIFEC2C` |
-| `CVS_OK` | **不支援** | `OKMARTC2C` |
+| `CVS_OK` | **不支援** | ~~`OKMARTC2C`~~ 暫停服務，先不開放 |
 
 ### 電子地圖（Express/map）
 
 - 由瀏覽器 POST 到綠界，參數 `MerchantID`、`LogisticsType=CVS`、`LogisticsSubType`、`IsCollection=N`（取貨不付款）、`ServerReplyURL`、`ExtraData`（原樣帶回，最多 20 字）、`Device`（0 電腦、1 手機）。
 - 選完門市，綠界讓**瀏覽器** POST 到 `ServerReplyURL`（我們的 `/ecpay/logistics/cvs-map-reply`），帶 `CVSStoreID`、`CVSStoreName`、`CVSAddress`、`CVSTelephone`、`CVSOutSide`（1 = 離島）、`ExtraData`。
 - ⚠️ **回傳沒有 CheckMacValue**。門市資料要當成使用者輸入：只檢查格式，建物流單時綠界會再驗 `ReceiverStoreID`。
-- ⚠️ **7-ELEVEN（`UNIMART`、`UNIMARTC2C`）不回傳門市名稱、地址、電話**，只有門市代號。
+- ⚠️ **7-ELEVEN（`UNIMART`、`UNIMARTC2C`）不回傳門市電話**（文件的注意事項寫在 `CVSTelephone` 欄位下）。名稱、地址測試環境實測有回傳，但沒有保證，程式要能處理沒有的情況。
+- 實測回傳欄位：`MerchantID`、`MerchantTradeNo`（沒送時是 `ECPay`）、`LogisticsSubType`、`CVSStoreID`、`CVSStoreName`、`CVSAddress`、`CVSTelephone`、`CVSOutSide`、`ExtraData`。
 - 不能用 iframe、不能另開新視窗、不要同時開多個地圖頁；閒置超過 3 分鐘會失效。
 - 選完門市到建單隔太久，門市可能已關轉，建單會失敗。
 
@@ -313,7 +315,7 @@ sequenceDiagram
 | 項目 | Issue | 負責 |
 |---|---|---|
 | ~~物流用 B2C 還是 C2C~~ → **已決定 C2C**；單筆超過 **20,000 元**怎麼辦還沒決定 | #149 | shy＋張 |
-| `CvsStore` 的門市名稱、地址改選填（7-ELEVEN 地圖不回傳） | #144 | 甫 |
+| `CvsStore` 的門市名稱、地址改選填（綠界沒保證一定回傳；原本寫 7-ELEVEN 不回傳是誤讀，見 #144） | #144 | 甫 |
 | openapi.yaml 補上綠界回呼的驗證規則：`cvs-map-reply` **沒有簽章**、付款通知要判斷 `SimulatePaid` | #145 | 張 |
 | 收件人姓名 **4～10 字元（中文 2～5 字）**、手機 **09 開頭 10 碼** | #146 | 甫＋shy |
 | 結帳加發票選項：載具、捐贈碼、統編 | #147 | 甫＋shy＋張 |
