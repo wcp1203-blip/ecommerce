@@ -19,4 +19,9 @@ interface CartItemRepository extends JpaRepository<CartItem, Long> {
 	@Query("DELETE FROM CartItem i WHERE i.cartId = :cartId AND i.variantId = :variantId")
 	int deleteItem(@Param("cartId") Long cartId, @Param("variantId") Long variantId);
 
+	/** 清空購物車（下單成功後） */
+	@Modifying
+	@Query("DELETE FROM CartItem i WHERE i.cartId = :cartId")
+	int deleteAllInCart(@Param("cartId") Long cartId);
+
 }

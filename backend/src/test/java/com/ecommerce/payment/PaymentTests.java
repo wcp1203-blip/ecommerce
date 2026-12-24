@@ -32,6 +32,7 @@ import org.springframework.boot.test.context.TestConfiguration;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Import;
+import org.springframework.context.annotation.Primary;
 import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.web.servlet.MockMvc;
@@ -472,7 +473,9 @@ class PaymentTests {
 	@TestConfiguration(proxyBeanMethods = false)
 	static class FakeOrders {
 
+		/** 甫的訂單模組（OrderPaymentsImpl）也是 OrderPayments，@Primary 讓付款模組在這個測試用假的 */
 		@Bean
+		@Primary
 		FakeOrderPayments fakeOrderPayments(JdbcTemplate jdbc) {
 			return new FakeOrderPayments(jdbc);
 		}
