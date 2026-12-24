@@ -364,7 +364,10 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** 商品列表（含草稿、封存） */
+        /**
+         * 商品列表（含草稿、封存）
+         * @description 最近修改的在前。還沒有規格的商品也會列出（`variantCount` = 0）。
+         */
         get: operations["adminListProducts"];
         put?: never;
         /**
@@ -1333,6 +1336,7 @@ export interface operations {
             query?: {
                 /** @description 搜尋關鍵字（比對商品名稱與描述） */
                 q?: string;
+                /** @description 價格排序都依 `priceMin`（最低價）；價格相同時新上架的在前 */
                 sort?: "newest" | "price_asc" | "price_desc";
                 /** @description 頁碼，從 0 開始 */
                 page?: components["parameters"]["Page"];
