@@ -8,6 +8,8 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
+import java.nio.charset.StandardCharsets;
+import java.util.Base64;
 import java.util.UUID;
 
 import jakarta.servlet.http.Cookie;
@@ -20,13 +22,15 @@ import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.context.annotation.Import;
 import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.JdbcTemplate;
-import org.springframework.mock.web.MockHttpSession;
 import org.springframework.security.core.GrantedAuthority;
 import org.springframework.security.core.context.SecurityContext;
+import org.springframework.session.Session;
+import org.springframework.session.SessionRepository;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.MvcResult;
 import org.springframework.test.web.servlet.request.RequestPostProcessor;
 
+import com.ecommerce.TestRequests;
 import com.ecommerce.TestcontainersConfiguration;
 
 /**
@@ -46,16 +50,15 @@ class AuthApiTests {
 	MockMvc mvc;
 
 	@Autowired
+	SessionRepository<? extends Session> sessions;
+
+	@Autowired
 	JdbcTemplate jdbc;
 
 	/** 和 SecurityConfigTests 一樣模擬前端：先拿 XSRF-TOKEN cookie，寫入時原樣放進 header。 */
+	/** 像前端一樣帶 CSRF（見 TestRequests） */
 	RequestPostProcessor xsrf() throws Exception {
-		Cookie token = mvc.perform(get("/actuator/health")).andReturn().getResponse().getCookie("XSRF-TOKEN");
-		return request -> {
-			request.setCookies(token);
-			request.addHeader("X-XSRF-TOKEN", token.getValue());
-			return request;
-		};
+		return TestRequests.xsrf(mvc);
 	}
 
 	static String newEmail() {
@@ -74,26 +77,26 @@ class AuthApiTests {
 				""".formatted(email, password);
 	}
 
-	/** 註冊一個帳號，回傳註冊後（已登入）的 session。 */
-	MockHttpSession register(String email) throws Exception {
+	/** 註冊一個帳號，回傳註冊後（已登入）的 SESSION cookie。 */
+	Cookie register(String email) throws Exception {
 		MvcResult result = mvc
 			.perform(post("/auth/register").with(xsrf())
 				.contentType(MediaType.APPLICATION_JSON)
 				.content(registerJson(email, PASSWORD)))
 			.andExpect(status().isCreated())
 			.andReturn();
-		return (MockHttpSession) result.getRequest().getSession(false);
+		return TestRequests.sessionCookie(result);
 	}
 
-	/** 登入，回傳登入後的 session。 */
-	MockHttpSession login(String email, String password) throws Exception {
+	/** 登入，回傳登入後的 SESSION cookie。 */
+	Cookie login(String email, String password) throws Exception {
 		MvcResult result = mvc
 			.perform(post("/auth/login").with(xsrf())
 				.contentType(MediaType.APPLICATION_JSON)
 				.content(loginJson(email, password)))
 			.andExpect(status().isOk())
 			.andReturn();
-		return (MockHttpSession) result.getRequest().getSession(false);
+		return TestRequests.sessionCookie(result);
 	}
 
 	@Nested
@@ -118,8 +121,8 @@ class AuthApiTests {
 				.andExpect(jsonPath("$.passwordHash").doesNotExist())
 				.andReturn();
 
-			MockHttpSession session = (MockHttpSession) result.getRequest().getSession(false);
-			mvc.perform(get("/me").session(session))
+			Cookie session = TestRequests.sessionCookie(result);
+			mvc.perform(get("/me").cookie(session))
 				.andExpect(status().isOk())
 				.andExpect(jsonPath("$.email").value(email));
 		}
@@ -206,8 +209,8 @@ class AuthApiTests {
 			String email = newEmail();
 			register(email);
 
-			MockHttpSession session = login(email, PASSWORD);
-			mvc.perform(get("/me").session(session))
+			Cookie session = login(email, PASSWORD);
+			mvc.perform(get("/me").cookie(session))
 				.andExpect(status().isOk())
 				.andExpect(jsonPath("$.email").value(email))
 				.andExpect(jsonPath("$.role").value("CUSTOMER"));
@@ -290,14 +293,16 @@ class AuthApiTests {
 		@Test
 		void 登出後session失效() throws Exception {
 			String email = newEmail();
-			MockHttpSession session = register(email);
+			Cookie session = register(email);
 
-			mvc.perform(post("/auth/logout").with(xsrf()).session(session))
+			mvc.perform(post("/auth/logout").with(xsrf()).cookie(session))
 				.andExpect(status().isNoContent())
 				.andExpect(cookie().maxAge("SESSION", 0));
 
-			assertThat(session.isInvalid()).isTrue();
-			mvc.perform(get("/me").session(session)).andExpect(status().isUnauthorized());
+			// server 端（Redis）的 session 已刪除
+			String sessionId = new String(Base64.getDecoder().decode(session.getValue()), StandardCharsets.UTF_8);
+			assertThat(sessions.findById(sessionId)).isNull();
+			mvc.perform(get("/me").cookie(session)).andExpect(status().isUnauthorized());
 		}
 
 		@Test
@@ -325,8 +330,8 @@ class AuthApiTests {
 
 		@Test
 		void 一般會員進不了後台() throws Exception {
-			MockHttpSession session = register(newEmail());
-			mvc.perform(get("/admin/products").session(session)).andExpect(status().isForbidden());
+			Cookie session = register(newEmail());
+			mvc.perform(get("/admin/products").cookie(session)).andExpect(status().isForbidden());
 		}
 
 		@Test
@@ -336,19 +341,21 @@ class AuthApiTests {
 			// ADMIN 只能在資料庫手動指定（#138）
 			jdbc.update("UPDATE users SET role = 'ADMIN' WHERE email = ?", email);
 
-			MockHttpSession session = login(email, PASSWORD);
-			int status = mvc.perform(get("/admin/products").session(session)).andReturn().getResponse().getStatus();
+			Cookie session = login(email, PASSWORD);
+			int status = mvc.perform(get("/admin/products").cookie(session)).andReturn().getResponse().getStatus();
 			assertThat(status).isNotIn(401, 403);
-			mvc.perform(get("/me").session(session)).andExpect(jsonPath("$.role").value("ADMIN"));
+			mvc.perform(get("/me").cookie(session)).andExpect(jsonPath("$.role").value("ADMIN"));
 		}
 
 		@Test
 		void session裡不存密碼雜湊() throws Exception {
 			String email = newEmail();
 			register(email);
-			MockHttpSession session = login(email, PASSWORD);
+			Cookie session = login(email, PASSWORD);
 
-			SecurityContext context = (SecurityContext) session.getAttribute("SPRING_SECURITY_CONTEXT");
+			// session 存在 Redis：用 cookie 裡的 session ID（Base64 編碼）去 Redis 讀出來檢查
+			String sessionId = new String(Base64.getDecoder().decode(session.getValue()), StandardCharsets.UTF_8);
+			SecurityContext context = sessions.findById(sessionId).getAttribute("SPRING_SECURITY_CONTEXT");
 			AuthenticatedUser principal = (AuthenticatedUser) context.getAuthentication().getPrincipal();
 			assertThat(principal.getPassword()).isNull();
 			assertThat(context.getAuthentication().getCredentials()).isNull();

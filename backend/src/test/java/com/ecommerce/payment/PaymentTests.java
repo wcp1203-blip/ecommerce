@@ -1,7 +1,6 @@
 package com.ecommerce.payment;
 
 import static org.assertj.core.api.Assertions.assertThat;
-import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.csrf;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
@@ -17,9 +16,12 @@ import java.util.Optional;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicInteger;
 
+import com.ecommerce.TestRequests;
 import com.ecommerce.TestcontainersConfiguration;
 import com.ecommerce.ecpay.CheckMacValue;
 import com.jayway.jsonpath.JsonPath;
+import jakarta.servlet.http.Cookie;
+
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
@@ -32,7 +34,6 @@ import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Import;
 import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.JdbcTemplate;
-import org.springframework.mock.web.MockHttpSession;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.MvcResult;
 
@@ -71,19 +72,19 @@ class PaymentTests {
 	PaymentRepository payments;
 
 	/** 測試用的會員：用註冊 API 建立，拿到已登入的 session */
-	record Member(long id, MockHttpSession session) {
+	record Member(long id, Cookie session) {
 	}
 
 	Member member() throws Exception {
 		MvcResult result = mvc
-			.perform(post("/auth/register").with(csrf())
+			.perform(post("/auth/register").with(TestRequests.xsrf(mvc))
 				.contentType(MediaType.APPLICATION_JSON)
 				.content("{\"email\": \"pay-" + UUID.randomUUID()
 						+ "@example.com\", \"password\": \"correct-horse-battery\", \"name\": \"王小明\"}"))
 			.andExpect(status().isCreated())
 			.andReturn();
 		long id = ((Number) JsonPath.read(result.getResponse().getContentAsString(), "$.id")).longValue();
-		return new Member(id, (MockHttpSession) result.getRequest().getSession());
+		return new Member(id, TestRequests.sessionCookie(result));
 	}
 
 	/** 建一筆訂單，回傳訂單編號 */
@@ -113,7 +114,7 @@ class PaymentTests {
 
 	/** 跟後端拿付款表單，回傳表單欄位 */
 	Map<String, String> paymentForm(Member member, String orderNo) throws Exception {
-		MvcResult result = mvc.perform(post("/orders/{orderNo}/payment", orderNo).session(member.session()).with(csrf()))
+		MvcResult result = mvc.perform(post("/orders/{orderNo}/payment", orderNo).cookie(member.session()).with(TestRequests.xsrf(mvc)))
 			.andExpect(status().isOk())
 			.andReturn();
 		return JsonPath.read(result.getResponse().getContentAsString(), "$.fields");
@@ -169,7 +170,7 @@ class PaymentTests {
 			String orderNo = pendingOrder(member, 1060);
 
 			MvcResult result = mvc
-				.perform(post("/orders/{orderNo}/payment", orderNo).session(member.session()).with(csrf()))
+				.perform(post("/orders/{orderNo}/payment", orderNo).cookie(member.session()).with(TestRequests.xsrf(mvc)))
 				.andExpect(status().isOk())
 				.andExpect(jsonPath("$.action").value("https://payment-stage.ecpay.com.tw/Cashier/AioCheckOut/V5"))
 				.andReturn();
@@ -209,7 +210,7 @@ class PaymentTests {
 		void 別人的訂單回404() throws Exception {
 			String othersOrder = pendingOrder(member(), 500);
 
-			mvc.perform(post("/orders/{orderNo}/payment", othersOrder).session(member().session()).with(csrf()))
+			mvc.perform(post("/orders/{orderNo}/payment", othersOrder).cookie(member().session()).with(TestRequests.xsrf(mvc)))
 				.andExpect(status().isNotFound())
 				.andExpect(jsonPath("$.code").value("NOT_FOUND"));
 		}
@@ -218,7 +219,7 @@ class PaymentTests {
 		void 不存在或格式不對的訂單編號回404() throws Exception {
 			Member member = member();
 			for (String orderNo : List.of("EC0000000000", "EC-123", "A".repeat(21))) {
-				mvc.perform(post("/orders/{orderNo}/payment", orderNo).session(member.session()).with(csrf()))
+				mvc.perform(post("/orders/{orderNo}/payment", orderNo).cookie(member.session()).with(TestRequests.xsrf(mvc)))
 					.andExpect(status().isNotFound());
 			}
 		}
@@ -229,7 +230,7 @@ class PaymentTests {
 			Instant later = Instant.now().plus(30, ChronoUnit.MINUTES);
 			for (String orderNo : List.of(order(member, "PAID", 500, later), order(member, "CANCELLED", 500, later),
 					order(member, "PENDING_PAYMENT", 500, Instant.now().minusSeconds(1)))) {
-				mvc.perform(post("/orders/{orderNo}/payment", orderNo).session(member.session()).with(csrf()))
+				mvc.perform(post("/orders/{orderNo}/payment", orderNo).cookie(member.session()).with(TestRequests.xsrf(mvc)))
 					.andExpect(status().isConflict())
 					.andExpect(jsonPath("$.code").value("INVALID_ORDER_STATE"));
 			}
@@ -240,8 +241,8 @@ class PaymentTests {
 			Member member = member();
 			String orderNo = pendingOrder(member, 500);
 
-			mvc.perform(post("/orders/{orderNo}/payment", orderNo).with(csrf())).andExpect(status().isUnauthorized());
-			mvc.perform(post("/orders/{orderNo}/payment", orderNo).session(member.session()))
+			mvc.perform(post("/orders/{orderNo}/payment", orderNo).with(TestRequests.xsrf(mvc))).andExpect(status().isUnauthorized());
+			mvc.perform(post("/orders/{orderNo}/payment", orderNo).cookie(member.session()))
 				.andExpect(status().isForbidden());
 		}
 

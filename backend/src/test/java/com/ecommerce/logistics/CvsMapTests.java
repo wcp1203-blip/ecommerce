@@ -1,10 +1,10 @@
 package com.ecommerce.logistics;
 
 import static org.assertj.core.api.Assertions.assertThat;
-import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.csrf;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.user;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.cookie;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
@@ -29,6 +29,7 @@ import org.springframework.http.MediaType;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
 
+import com.ecommerce.TestRequests;
 import com.ecommerce.TestcontainersConfiguration;
 
 /**
@@ -49,7 +50,7 @@ class CvsMapTests {
 		@ParameterizedTest
 		@CsvSource({ "CVS_711,UNIMARTC2C", "CVS_FAMILY,FAMIC2C", "CVS_HILIFE,HILIFEC2C" })
 		void 回傳送到綠界測試環境的表單(String method, String subType) throws Exception {
-			mvc.perform(mapForm(method).with(user("a@example.com")).with(csrf()))
+			mvc.perform(mapForm(method).with(user("a@example.com")).with(TestRequests.xsrf(mvc)))
 				.andExpect(status().isOk())
 				.andExpect(jsonPath("$.action").value("https://logistics-stage.ecpay.com.tw/Express/map"))
 				.andExpect(jsonPath("$.fields.MerchantID").value("2000933"))
@@ -67,7 +68,7 @@ class CvsMapTests {
 		@Test
 		void 手機開的話用手機版地圖() throws Exception {
 			mvc.perform(mapForm("CVS_FAMILY").with(user("a@example.com"))
-				.with(csrf())
+				.with(TestRequests.xsrf(mvc))
 				.header(HttpHeaders.USER_AGENT,
 						"Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 Mobile/15E148"))
 				.andExpect(jsonPath("$.fields.Device").value("1"));
@@ -77,12 +78,12 @@ class CvsMapTests {
 		@ValueSource(strings = { "HOME", "CVS_OK" })
 		void 不開放的運送方式回400(String method) throws Exception {
 			// OK 超商 C2C 暫停服務（#149）
-			mvc.perform(mapForm(method).with(user("a@example.com")).with(csrf())).andExpect(status().isBadRequest());
+			mvc.perform(mapForm(method).with(user("a@example.com")).with(TestRequests.xsrf(mvc))).andExpect(status().isBadRequest());
 		}
 
 		@Test
 		void 沒登入回401() throws Exception {
-			mvc.perform(mapForm("CVS_711").with(csrf())).andExpect(status().isUnauthorized());
+			mvc.perform(mapForm("CVS_711").with(TestRequests.xsrf(mvc))).andExpect(status().isUnauthorized());
 		}
 
 		@Test
@@ -186,7 +187,8 @@ class CvsMapTests {
 			// reply() 沒有帶 user()、csrf()：綠界跨站 POST 回來本來就沒有
 			mvc.perform(reply(Map.of("LogisticsSubType", "FAMIC2C", "CVSStoreID", "006598")))
 				.andExpect(status().isFound())
-				.andExpect(header().doesNotExist(HttpHeaders.SET_COOKIE));
+				// XSRF-TOKEN cookie 每個回應都會發（SecurityConfig 的 CSRF 設定），這裡要確認的是沒有建立 session
+				.andExpect(cookie().doesNotExist("SESSION"));
 		}
 
 		private String replyLocation(Map<String, String> params) throws Exception {

@@ -31,7 +31,8 @@ Spring Boot 後端
 
 - **價格和庫存一律以 PostgreSQL 為準。** 結帳時從 PostgreSQL 重新讀取，不信任 Redis 或前端送來的資料。
 - Redis 只放可以重建、或遺失也能接受的資料，例如登入狀態掉了客人重新登入、排行可以從 `order_items` 重算。
-- Redis 還沒加進 `compose.yaml`，在 #40 處理。
+- Redis 實際用的是 [Valkey](https://valkey.io)（Redis 的開源分支，指令相容）：本機 `compose.yaml` 和 staging 的 Render Key Value 都是 Valkey 8。
+- Redis 裡的 key 都有開頭分類，例如登入狀態是 `ecommerce:session:...`，熱門排行之後用自己的開頭。
 
 ### 雲端資料庫（Neon）
 
@@ -52,6 +53,12 @@ Spring Boot 後端
 - 資料表一樣由 Flyway 建立，後端第一次連上 Neon 時會自動跑完所有 migration。
 - **平常開發和測試不要連 Neon**，用本機 Docker：Neon 目前是免費方案，運算時間有限。
 - Neon 和資料表由甫管理，需要連線資訊或新欄位請找甫（新欄位開 issue）。
+
+### 雲端 Redis（Render Key Value）
+
+- staging 用 Render 的 Key Value（新加坡，和後端同一個內部網路），後端讀環境變數 `REDIS_URL`，填 Render 上的 **Internal URL**（`redis://red-xxxx:6379`），沒設時連本機 Docker。
+- 免費方案的資料**不會存到硬碟**，Render 重開它時大家要重新登入；staging 可以接受，正式站上線前改付費方案（#79 一起處理）。
+- Redis 由甫管理，`REDIS_URL` 由潘設進部署平台。
 
 ## 需要的工具
 
@@ -86,15 +93,15 @@ java -version
 
 ## 本機啟動
 
-資料庫（PostgreSQL 18，在 `localhost:5432`）：
+資料庫（PostgreSQL 18 在 `localhost:5432`、Redis（Valkey 8）在 `localhost:6379`）：
 
 ```bash
-docker compose up -d      # 啟動，資料存在 Docker volume，重開不會消失
+docker compose up -d      # 兩個一起啟動，資料存在 Docker volume，重開不會消失
 docker compose down       # 停止，資料保留
-docker compose down -v    # 停止並清空資料庫
+docker compose down -v    # 停止並清空資料（資料庫和登入狀態）
 ```
 
-預設帳號、密碼、資料庫名稱都是 `ecommerce`。要改的話執行 `cp .env.example .env` 後編輯 `.env`。本機已經有 Postgres 佔用 5432 時，在 `.env` 改 `POSTGRES_PORT`。
+預設帳號、密碼、資料庫名稱都是 `ecommerce`。要改的話執行 `cp .env.example .env` 後編輯 `.env`。本機已經有 Postgres 佔用 5432 時，在 `.env` 改 `POSTGRES_PORT`；6379 被佔用時改 `REDIS_PORT`（後端也要設 `REDIS_URL=redis://localhost:<port>`）。
 
 前端（http://localhost:3000）：
 
@@ -190,7 +197,7 @@ docker run --rm -v "$PWD:/repo" ghcr.io/gitleaks/gitleaks:v8.21.2 git /repo --re
   | 登入失敗／Email | 15 分鐘 10 次 | 只算失敗，登入成功歸零；被擋期間密碼對也不能登入 |
   | 註冊／IP | 1 小時 10 次 | 成功、失敗都算；防大量試 Email、灌假帳號 |
 
-  計數存在後端記憶體（重開歸零、多台各算各的），#40 之後可改存 Redis。
+  計數存在後端記憶體（重開歸零、多台各算各的），之後可改存 Redis（#40 已經接上 Redis）。
   其他 API 要加限制時，照 `AuthRateLimits` 的寫法建一個 `RateLimiter`，在 Controller 開頭呼叫 `acquire(key)`（例如建立訂單用會員 id，#137）。
   IP 一律用 `request.getRemoteAddr()`，**不要自己讀 `X-Forwarded-For`**（可以偽造）；proxy 的處理在 `server.forward-headers-strategy`。
 - cookie 一律加 `Secure`。本機用 **Safari** 測試時 Safari 不會存，啟動後端時加 `SECURE_COOKIES=false`；部署環境不要設。
