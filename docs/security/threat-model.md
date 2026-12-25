@@ -113,7 +113,7 @@ flowchart LR
 
 | ID | 類別 | 威脅 | 對策 | 狀態 |
 |---|---|---|---|---|
-| S-1 | 冒充 | 猜密碼、撞庫登入別人的帳號 | BCrypt 雜湊（#13）、登入失敗 rate limit：每個 IP、每個 Email 各自計算（#58）、Cloudflare WAF（#84） | 🟡 |
+| S-1 | 冒充 | 猜密碼、撞庫登入別人的帳號 | BCrypt 雜湊（#13）、登入失敗 rate limit：每個 IP、每個 Email 各自計算（#58；經過前端 /api 轉發時，IP 由前端用 `PROXY_SECRET` 告訴後端，#171）、Cloudflare WAF（#84） | 🟡 |
 | S-2 | 冒充 | 偷 session cookie（XSS、竊聽） | cookie `HttpOnly`＋`Secure`＋`SameSite=Lax`（#13）、全站 HTTPS（#32）、CSP（#84） | 🟡 |
 | S-3 | 冒充 | Session fixation：攻擊者先塞 session ID 給客人 | 登入成功後換新的 session ID（#13） | 🟡 |
 | T-1 | 竄改 | CSRF：誘導已登入的客人在不知情下下單、改資料 | `XSRF-TOKEN` cookie＋`X-XSRF-TOKEN` header；不開 CORS（#132） | ✅ #132 |
