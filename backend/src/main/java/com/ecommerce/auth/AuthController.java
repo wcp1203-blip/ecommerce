@@ -24,6 +24,7 @@ import org.springframework.web.bind.annotation.RestController;
 
 import com.ecommerce.common.error.ApiException;
 import com.ecommerce.common.error.ErrorCode;
+import com.ecommerce.security.ClientIpResolver;
 import com.ecommerce.security.ratelimit.AuthRateLimits;
 import com.ecommerce.user.User;
 
@@ -49,24 +50,27 @@ class AuthController {
 
 	private final AuthRateLimits rateLimits;
 
+	private final ClientIpResolver clientIp;
+
 	private final SecurityContextHolderStrategy contextHolder = SecurityContextHolder.getContextHolderStrategy();
 
 	AuthController(AuthService auth, AuthenticationManager authenticationManager,
 			SessionAuthenticationStrategy sessionStrategy, SecurityContextRepository securityContextRepository,
-			LogoutHandler logoutHandler, AuthRateLimits rateLimits) {
+			LogoutHandler logoutHandler, AuthRateLimits rateLimits, ClientIpResolver clientIp) {
 		this.auth = auth;
 		this.authenticationManager = authenticationManager;
 		this.sessionStrategy = sessionStrategy;
 		this.securityContextRepository = securityContextRepository;
 		this.logoutHandler = logoutHandler;
 		this.rateLimits = rateLimits;
+		this.clientIp = clientIp;
 	}
 
 	/** 註冊成功直接視為已登入。同一個 IP 註冊太多次回 429（#140）。 */
 	@PostMapping("/auth/register")
 	ResponseEntity<UserResponse> register(@Valid @RequestBody RegisterRequest body, HttpServletRequest request,
 			HttpServletResponse response) {
-		rateLimits.register(request.getRemoteAddr());
+		rateLimits.register(clientIp.resolve(request));
 		User user = auth.register(body);
 		AuthenticatedUser principal = AuthenticatedUser.of(user);
 		signIn(UsernamePasswordAuthenticationToken.authenticated(principal, null, principal.getAuthorities()), request,
@@ -84,7 +88,7 @@ class AuthController {
 	@PostMapping("/auth/login")
 	UserResponse login(@Valid @RequestBody LoginRequest body, HttpServletRequest request,
 			HttpServletResponse response) {
-		String ip = request.getRemoteAddr();
+		String ip = clientIp.resolve(request);
 		String email = User.normalizeEmail(body.email());
 		rateLimits.checkLogin(ip, email);
 

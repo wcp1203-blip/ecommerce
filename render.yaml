@@ -55,3 +55,7 @@ services:
       # staging 填 staging 前端的網址；沒設時是 http://localhost:3000，綠界會把使用者導去 localhost
       - key: FRONTEND_URL
         sync: false
+      # 前端轉發 /api 時帶上使用者 IP 用的密鑰（#171）。用 openssl rand -hex 32 產生，至少 32 字元
+      # 前端（Vercel）的環境變數 PROXY_SECRET 要設同一個值；沒設時登入、註冊的次數限制會變成全站一起算
+      - key: PROXY_SECRET
+        sync: false

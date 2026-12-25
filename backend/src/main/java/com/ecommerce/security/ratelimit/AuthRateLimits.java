@@ -9,9 +9,9 @@ import org.springframework.stereotype.Component;
  * 登入、註冊的次數限制（#58、#140）。
  *
  * <p>
- * IP 用 {@code request.getRemoteAddr()}：部署在 proxy 後面時，Tomcat 會依 {@code server.forward-headers-strategy}
- * 從 X-Forwarded-For 換成真正的客戶端 IP，而且只相信內部網路 proxy 送來的 header（見 application.properties）。 這裡不要自己讀
- * X-Forwarded-For：任何人都能偽造它，用來每次換一個 IP 繞過限制。
+ * IP 由 {@link com.ecommerce.security.ClientIpResolver} 決定（#171）：經過前端 /api 轉發時用前端帶來的使用者 IP（要有正確的密鑰），
+ * 否則用 {@code request.getRemoteAddr()}（Tomcat 依 {@code server.forward-headers-strategy} 處理過 X-Forwarded-For）。
+ * 不要自己讀 X-Forwarded-For：任何人都能偽造它，用來每次換一個 IP 繞過限制。
  */
 @Component
 @EnableConfigurationProperties(RateLimitProperties.class)
