@@ -37,9 +37,25 @@ record CreateOrderRequest(@Valid @NotNull Recipient recipient, @Valid @NotNull S
 	record Shipping(@NotNull ShippingMethod method, @Valid @NotNull Store store) {
 	}
 
-	/** 從綠界電子地圖帶回來的門市 */
-	record Store(@NotBlank @Size(max = 20) String id, @NotNull @Size(max = 100) String name,
-			@NotNull @Size(max = 200) String address) {
+	/**
+	 * 從綠界電子地圖帶回來的門市。綠界不保證一定回傳名稱、地址（#144），所以只有 id 必填；
+	 * 沒帶、null、空白都當作「沒有」，存成 NULL。
+	 */
+	record Store(@NotBlank @Size(max = 20) String id, @Size(max = 100) String name, @Size(max = 200) String address) {
+
+		/**
+		 * compact constructor：record 建立時先執行這裡，可以整理欄位的值。
+		 * 前端沒有名稱時會送空字串 ""，在這裡統一換成 null。
+		 */
+		Store {
+			name = blankToNull(name);
+			address = blankToNull(address);
+		}
+
+		private static String blankToNull(String value) {
+			return value == null || value.isBlank() ? null : value.strip();
+		}
+
 	}
 
 }

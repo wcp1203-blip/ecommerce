@@ -250,6 +250,35 @@ class OrderApiTests {
 		}
 
 		@Test
+		void 門市名稱地址可以沒有_空字串存成null() throws Exception {
+			long v = variant(100, 10);
+			addToCart(v, 1);
+			createOrder("""
+					{"recipient": {"name": "王小明", "phone": "0912345678", "email": "a@example.com"},
+					 "shipping": {"method": "CVS_711", "store": {"id": "131386", "name": "", "address": "  "}}}
+					""").andExpect(status().isCreated())
+				.andExpect(jsonPath("$.shipment.store.id").value("131386"))
+				.andExpect(jsonPath("$.shipment.store.name").isEmpty())
+				.andExpect(jsonPath("$.shipment.store.address").isEmpty());
+			assertThat(jdbc.queryForObject("SELECT count(*) FROM shipments s JOIN orders o ON o.id = s.order_id "
+					+ "WHERE s.store_id = '131386' AND s.store_name IS NULL AND s.store_address IS NULL", Integer.class))
+				.isPositive();
+
+			addToCart(v, 1);
+			createOrder("""
+					{"recipient": {"name": "王小明", "phone": "0912345678", "email": "a@example.com"},
+					 "shipping": {"method": "CVS_711", "store": {"id": "131386"}}}
+					""").andExpect(status().isCreated());
+
+			addToCart(v, 1);
+			createOrder("""
+					{"recipient": {"name": "王小明", "phone": "0912345678", "email": "a@example.com"},
+					 "shipping": {"method": "CVS_711", "store": {"id": " ", "name": "經貿"}}}
+					""").andExpect(status().isBadRequest())
+				.andExpect(jsonPath("$.errors[0].field").value("shipping.store.id"));
+		}
+
+		@Test
 		void 兩個人同時買最後一件_只有一個成功_不會超賣() throws Exception {
 			long v = variant(100, 1);
 			List<Cookie> buyers = new ArrayList<>();
