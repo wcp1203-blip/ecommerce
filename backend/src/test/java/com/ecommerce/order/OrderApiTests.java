@@ -250,6 +250,51 @@ class OrderApiTests {
 		}
 
 		@Test
+		void 待付款訂單最多3筆_付款或取消後可以再下單() throws Exception {
+			long v = variant(100, 50);
+			String first = placeOrder(v, 1);
+			String second = placeOrder(v, 1);
+			placeOrder(v, 1);
+			int stockBefore = stockOf(v);
+
+			addToCart(v, 1);
+			createOrder(VALID).andExpect(status().isConflict())
+				.andExpect(jsonPath("$.code").value("TOO_MANY_PENDING_ORDERS"))
+				.andExpect(jsonPath("$.limit").value(3));
+			assertThat(stockOf(v)).isEqualTo(stockBefore); // 沒有扣
+			as(get("/cart")).andExpect(jsonPath("$.items.length()").value(1)); // 購物車還在
+
+			// 付款一筆 → 可以再下單
+			jdbc.update("UPDATE orders SET status = 'PAID', paid_at = now() WHERE order_no = ?", first);
+			createOrder(VALID).andExpect(status().isCreated());
+
+			// 又滿了；取消一筆 → 可以再下單
+			addToCart(v, 1);
+			createOrder(VALID).andExpect(status().isConflict());
+			as(post("/orders/{no}/cancel", second)).andExpect(status().isOk());
+			createOrder(VALID).andExpect(status().isCreated());
+
+			// 別的會員不受影響
+			Cookie other = register();
+			addToCart(other, v, 1);
+			createOrder(other, VALID).andExpect(status().isCreated());
+		}
+
+		@Test
+		void 同時送出很多筆下單_待付款也不會超過3筆() throws Exception {
+			long v = variant(100, 50);
+			placeOrder(v, 1);
+			placeOrder(v, 1);
+			addToCart(v, 1);
+			// 已經有 2 筆，同時送 5 次：購物車會鎖住，排隊處理，只有第一個成功
+			concurrently(List.of(session, session, session, session, session));
+			assertThat(jdbc.queryForObject("""
+					SELECT count(*) FROM orders o JOIN order_items i ON i.order_id = o.id
+					WHERE i.variant_id = ? AND o.status = 'PENDING_PAYMENT'
+					""", Integer.class, v)).isEqualTo(3);
+		}
+
+		@Test
 		void 兩個人同時買最後一件_只有一個成功_不會超賣() throws Exception {
 			long v = variant(100, 1);
 			List<Cookie> buyers = new ArrayList<>();
@@ -470,7 +515,7 @@ class OrderApiTests {
 		@Test
 		void 有設定免運門檻時_達到就免運() {
 			OrderProperties withThreshold = new OrderProperties(Duration.ofMinutes(30), Duration.ofMinutes(15),
-					Duration.ofMinutes(1), false, 20_000, 60, 1000);
+					Duration.ofMinutes(1), false, 3, 20_000, 60, 1000);
 			assertThat(withThreshold.shippingFeeFor(999)).isEqualTo(60);
 			assertThat(withThreshold.shippingFeeFor(1000)).isZero();
 			assertThat(properties.shippingFeeFor(100_000)).isEqualTo(60);
