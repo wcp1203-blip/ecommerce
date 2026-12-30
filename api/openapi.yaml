@@ -49,8 +49,12 @@ tags:
     description: 建立訂單、付款、會員查詢自己的訂單（#17、#21）
   - name: Admin Products
     description: 後台商品、規格、圖片管理（#11、#12）
+  - name: Returns
+    description: 會員對自己的訂單申請退貨、查詢進度（#28）。目前只能整筆退貨
   - name: Admin Orders
     description: 後台訂單查詢、出貨、改狀態（#27）
+  - name: Admin Returns
+    description: 後台審核退貨（#28）。核准後由綠界退款（#29），退款完成才回補庫存、訂單改 `REFUNDED`（#30）
   - name: ECPay callbacks
     description: |
       綠界的回呼（#18、#19、#24、#76）。**前端不會呼叫**，列在這裡是讓後端知道要開哪些路徑。
@@ -491,6 +495,55 @@ paths:
         '404': { $ref: '#/components/responses/NotFound' }
         '409': { $ref: '#/components/responses/InvalidOrderState' }
 
+  /orders/{orderNo}/returns:
+    parameters:
+      - $ref: '#/components/parameters/OrderNo'
+    post:
+      tags: [Returns]
+      operationId: requestReturn
+      summary: 申請退貨（整筆）
+      description: |
+        只有自己的、已付款以後（`PAID`、`SHIPPED`、`COMPLETED`）的訂單可以申請。待付款的訂單請用 `cancelMyOrder`。
+        同一張訂單已經有申請中、已核准或已退款的退貨時回 409 `RETURN_ALREADY_REQUESTED`；被駁回的可以重新申請。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [reason]
+              properties:
+                reason: { type: string, minLength: 1, maxLength: 500, description: 退貨原因 }
+      responses:
+        '201':
+          description: 已送出申請
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ReturnRequest' }
+        '400': { $ref: '#/components/responses/ValidationError' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409':
+          description: '`INVALID_ORDER_STATE`（還沒付款、已取消、已退款）或 `RETURN_ALREADY_REQUESTED`'
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
+    get:
+      tags: [Returns]
+      operationId: listMyOrderReturns
+      summary: 這張訂單的退貨申請
+      description: 包含被駁回的，新的在前。別人的訂單回 404。
+      responses:
+        '200':
+          description: 退貨申請
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/ReturnRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
   # ───────────── Admin: products ─────────────
   /admin/products:
     get:
@@ -852,6 +905,90 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/AdminOrder' }
+        '400': { $ref: '#/components/responses/ValidationError' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/InvalidOrderState' }
+
+  /admin/returns:
+    get:
+      tags: [Admin Returns]
+      operationId: adminListReturns
+      summary: 退貨申請列表
+      description: 先申請的在前（先處理）。
+      parameters:
+        - name: status
+          in: query
+          schema: { $ref: '#/components/schemas/ReturnStatus' }
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/Size'
+      responses:
+        '200':
+          description: 退貨申請
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ReturnRequestPage' }
+        '400': { $ref: '#/components/responses/ValidationError' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+
+  /admin/returns/{returnId}/approve:
+    parameters:
+      - name: returnId
+        in: path
+        required: true
+        schema: { $ref: '#/components/schemas/Id' }
+    post:
+      tags: [Admin Returns]
+      operationId: adminApproveReturn
+      summary: 核准退貨
+      description: 只有 `REQUESTED` 可以審核。核准後狀態 `APPROVED`，等綠界退款（#29）。
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                note: { type: string, minLength: 1, maxLength: 500, description: 備註（客人看得到） }
+      responses:
+        '200':
+          description: 審核後的退貨申請
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ReturnRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/InvalidOrderState' }
+
+  /admin/returns/{returnId}/reject:
+    parameters:
+      - name: returnId
+        in: path
+        required: true
+        schema: { $ref: '#/components/schemas/Id' }
+    post:
+      tags: [Admin Returns]
+      operationId: adminRejectReturn
+      summary: 駁回退貨
+      description: 只有 `REQUESTED` 可以審核。一定要寫原因（客人看得到）。駁回後客人可以重新申請。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [note]
+              properties:
+                note: { type: string, minLength: 1, maxLength: 500 }
+      responses:
+        '200':
+          description: 審核後的退貨申請
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ReturnRequest' }
         '400': { $ref: '#/components/responses/ValidationError' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
@@ -1401,6 +1538,77 @@ components:
         shippedAt: { type: [string, 'null'], format: date-time }
 
     # ── 訂單 ──
+    InvoiceType:
+      type: string
+      description: |
+        發票開法（#147）：
+        - `MEMBER_CARRIER`：綠界會員載具（預設，不用填任何東西，用 Email 查詢）
+        - `MOBILE_BARCODE`：手機條碼，`carrierNum` 是「/」開頭共 8 碼（大寫英數或 `.+-`）
+        - `CITIZEN_CERT`：自然人憑證，`carrierNum` 是 2 個大寫英文 + 14 個數字
+        - `DONATION`：捐贈，`loveCode` 是 3–7 位數字
+        - `COMPANY`：打統一編號，`taxId` 是 8 位數字（會檢查檢查碼）。不能捐贈、沒有載具
+      enum: [MEMBER_CARRIER, MOBILE_BARCODE, CITIZEN_CERT, DONATION, COMPANY]
+    InvoiceInput:
+      type: object
+      description: |
+        只填選到的那一種需要的欄位，多填或格式不對回 400（`errors[0].field` = `invoice.valid`）。
+        目前只檢查格式；手機條碼、捐贈碼是否真的存在要等綠界驗證 API（張，#147）。
+      required: [type]
+      properties:
+        type: { $ref: '#/components/schemas/InvoiceType' }
+        carrierNum: { type: [string, 'null'], examples: [/ABC1234] }
+        loveCode: { type: [string, 'null'], examples: ['168001'] }
+        taxId: { type: [string, 'null'], examples: ['04595257'] }
+    OrderInvoice:
+      type: object
+      required: [type, status]
+      properties:
+        type: { $ref: '#/components/schemas/InvoiceType' }
+        carrierNum: { type: [string, 'null'] }
+        loveCode: { type: [string, 'null'] }
+        taxId: { type: [string, 'null'] }
+        status:
+          type: string
+          description: '`PENDING` 待開立（付款後開立，#25）、`ISSUED` 已開立、`VOID` 已作廢'
+          enum: [PENDING, ISSUED, VOID]
+        invoiceNo: { type: [string, 'null'], examples: [AB12345678] }
+        invoiceDate: { type: [string, 'null'], format: date-time }
+    ReturnStatus:
+      type: string
+      description: |
+        - `REQUESTED`：已申請，等審核
+        - `APPROVED`：已核准，等退款
+        - `REJECTED`：已駁回（`reviewNote` 是原因，可以重新申請）
+        - `REFUNDED`：已退款
+      enum: [REQUESTED, APPROVED, REJECTED, REFUNDED]
+    ReturnRequest:
+      type: object
+      required: [id, orderNo, status, reason, createdAt]
+      properties:
+        id: { $ref: '#/components/schemas/Id' }
+        orderNo: { $ref: '#/components/schemas/OrderNo' }
+        status: { $ref: '#/components/schemas/ReturnStatus' }
+        reason: { type: string }
+        reviewNote: { type: [string, 'null'], description: 審核備註，駁回時是原因 }
+        createdAt: { type: string, format: date-time }
+        reviewedAt: { type: [string, 'null'], format: date-time }
+        refundedAt: { type: [string, 'null'], format: date-time }
+        userId:
+          $ref: '#/components/schemas/Id'
+          description: 只有後台 API 會回傳
+        reviewerId:
+          oneOf:
+            - $ref: '#/components/schemas/Id'
+            - type: 'null'
+          description: 審核的管理員，只有後台 API 會回傳
+    ReturnRequestPage:
+      type: object
+      required: [content, page]
+      properties:
+        content:
+          type: array
+          items: { $ref: '#/components/schemas/ReturnRequest' }
+        page: { $ref: '#/components/schemas/PageMetadata' }
     OrderStatus:
       type: string
       description: |
@@ -1433,6 +1641,9 @@ components:
         expectedTotal:
           $ref: '#/components/schemas/Money'
           description: 結帳頁顯示給客人的總額。有帶的話，後端算出來不同就回 409 `TOTAL_CHANGED`，避免客人付到沒看過的金額
+        invoice:
+          $ref: '#/components/schemas/InvoiceInput'
+          description: 發票開法（#147），不帶 = 綠界會員載具
     OrderItem:
       type: object
       description: 下單當時的品名與價格快照，之後改商品不影響
@@ -1460,6 +1671,11 @@ components:
           description: subtotal + shippingFee
         recipient: { $ref: '#/components/schemas/Recipient' }
         shipment: { $ref: '#/components/schemas/Shipment' }
+        invoice:
+          oneOf:
+            - $ref: '#/components/schemas/OrderInvoice'
+            - type: 'null'
+          description: 發票。2026-12-30 之前建立的訂單沒有，是 null
         expiresAt: { type: string, format: date-time, description: 付款期限 }
         paidAt: { type: [string, 'null'], format: date-time }
         cancelledAt: { type: [string, 'null'], format: date-time }

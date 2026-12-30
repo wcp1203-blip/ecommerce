@@ -28,6 +28,8 @@ public enum ErrorCode {
 	TOTAL_CHANGED(HttpStatus.CONFLICT),
 	/** 商品金額超過超商取貨上限（#149） */
 	ORDER_TOO_LARGE(HttpStatus.CONFLICT),
+	/** 這張訂單已經有進行中或已完成的退貨（#28） */
+	RETURN_ALREADY_REQUESTED(HttpStatus.CONFLICT),
 
 	/** 太多次請求（#58、#140），回應會帶 Retry-After header */
 	RATE_LIMITED(HttpStatus.TOO_MANY_REQUESTS),

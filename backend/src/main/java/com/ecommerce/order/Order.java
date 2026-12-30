@@ -107,6 +107,11 @@ public class Order {
 		total = subtotal + shippingFee;
 	}
 
+	/** 後台改狀態（#27）。只有呼叫端確認過轉換是允許的才呼叫 */
+	void changeStatus(OrderStatus next) {
+		status = next;
+	}
+
 	/** 取消。只有呼叫端確認過是 PENDING_PAYMENT 才呼叫 */
 	void cancel(Instant now) {
 		status = OrderStatus.CANCELLED;

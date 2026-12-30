@@ -2,8 +2,10 @@ package com.ecommerce.order;
 
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
+import java.util.Map;
 import java.util.Optional;
 
+import com.ecommerce.audit.AuditLogger;
 import com.ecommerce.payment.OrderPayments;
 
 import org.springframework.stereotype.Component;
@@ -18,8 +20,11 @@ class OrderPaymentsImpl implements OrderPayments {
 
 	private final OrderRepository orders;
 
-	OrderPaymentsImpl(OrderRepository orders) {
+	private final AuditLogger audit;
+
+	OrderPaymentsImpl(OrderRepository orders, AuditLogger audit) {
 		this.orders = orders;
+		this.audit = audit;
 	}
 
 	@Override
@@ -44,6 +49,10 @@ class OrderPaymentsImpl implements OrderPayments {
 	@Transactional(propagation = Propagation.MANDATORY)
 	public MarkPaidResult markPaid(long orderId, Instant paidAt) {
 		if (orders.markPaid(orderId, paidAt, Instant.now().truncatedTo(ChronoUnit.MICROS)) == 1) {
+			// 綠界通知觸發的，沒有操作者
+			audit.record(AuditLogger.SYSTEM, "ORDER_PAID", "ORDER", orders.findOrderNo(orderId).orElseThrow(),
+					Map.of("status", OrderStatus.PENDING_PAYMENT),
+					Map.of("status", OrderStatus.PAID, "paidAt", paidAt.toString()));
 			return MarkPaidResult.MARKED;
 		}
 		return orders.findStatus(orderId).filter(status -> status == OrderStatus.PAID).isPresent()
