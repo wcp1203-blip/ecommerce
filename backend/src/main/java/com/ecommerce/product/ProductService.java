@@ -1,5 +1,6 @@
 package com.ecommerce.product;
 
+import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -45,6 +46,25 @@ public class ProductService {
 			return new ProductSummaryResponse(row.id(), row.slug(), row.name(), row.priceMin(), row.priceMax(),
 					cover == null ? null : ProductImageResponse.from(cover), row.inStock());
 		});
+	}
+
+	/**
+	 * 依指定順序回傳上架商品的摘要（熱門排行用，#41）。下架、找不到的略過。
+	 */
+	@Transactional(readOnly = true)
+	public List<ProductSummaryResponse> activeSummariesInOrder(List<Long> ids) {
+		if (ids.isEmpty()) {
+			return List.of();
+		}
+		Map<Long, ProductSummaryRow> rows = new HashMap<>();
+		products.findActiveSummariesByIds(ids).forEach(row -> rows.put(row.id(), row));
+		Map<Long, ProductImage> covers = images.findCovers(rows.keySet());
+		return ids.stream().filter(rows::containsKey).map(id -> {
+			ProductSummaryRow row = rows.get(id);
+			ProductImage cover = covers.get(id);
+			return new ProductSummaryResponse(row.id(), row.slug(), row.name(), row.priceMin(), row.priceMax(),
+					cover == null ? null : ProductImageResponse.from(cover), row.inStock());
+		}).toList();
 	}
 
 	/** 商品詳細頁。找不到或沒上架都回 404，不透露「這個商品存在但沒上架」。 */

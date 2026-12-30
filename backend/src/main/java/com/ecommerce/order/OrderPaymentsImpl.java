@@ -6,6 +6,7 @@ import java.util.Optional;
 
 import com.ecommerce.payment.OrderPayments;
 
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
@@ -18,8 +19,11 @@ class OrderPaymentsImpl implements OrderPayments {
 
 	private final OrderRepository orders;
 
-	OrderPaymentsImpl(OrderRepository orders) {
+	private final ApplicationEventPublisher events;
+
+	OrderPaymentsImpl(OrderRepository orders, ApplicationEventPublisher events) {
 		this.orders = orders;
+		this.events = events;
 	}
 
 	@Override
@@ -44,6 +48,8 @@ class OrderPaymentsImpl implements OrderPayments {
 	@Transactional(propagation = Propagation.MANDATORY)
 	public MarkPaidResult markPaid(long orderId, Instant paidAt) {
 		if (orders.markPaid(orderId, paidAt, Instant.now().truncatedTo(ChronoUnit.MICROS)) == 1) {
+			// 監聽者用 @TransactionalEventListener(AFTER_COMMIT)：付款的 transaction 真的成功了才會收到
+			events.publishEvent(new OrderPaidEvent(orderId));
 			return MarkPaidResult.MARKED;
 		}
 		return orders.findStatus(orderId).filter(status -> status == OrderStatus.PAID).isPresent()
