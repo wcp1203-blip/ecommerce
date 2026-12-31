@@ -3,6 +3,9 @@ package com.ecommerce.order;
 import java.net.URI;
 
 import com.ecommerce.auth.AuthenticatedUser;
+import com.ecommerce.security.ClientIpResolver;
+import com.ecommerce.security.ratelimit.OrderRateLimits;
+import jakarta.servlet.http.HttpServletRequest;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.Min;
@@ -32,14 +35,21 @@ class OrderController {
 
 	private final OrderService orderService;
 
-	OrderController(OrderService orderService) {
+	private final OrderRateLimits rateLimits;
+
+	private final ClientIpResolver clientIp;
+
+	OrderController(OrderService orderService, OrderRateLimits rateLimits, ClientIpResolver clientIp) {
 		this.orderService = orderService;
+		this.rateLimits = rateLimits;
+		this.clientIp = clientIp;
 	}
 
-	/** 201 Created ＋ Location header（新訂單的網址） */
+	/** 201 Created ＋ Location header（新訂單的網址）。同一個帳號或 IP 下單太多次回 429（#137） */
 	@PostMapping
 	ResponseEntity<OrderResponse> create(@AuthenticationPrincipal AuthenticatedUser me,
-			@Valid @RequestBody CreateOrderRequest request) {
+			@Valid @RequestBody CreateOrderRequest request, HttpServletRequest http) {
+		rateLimits.createOrder(me.id(), clientIp.resolve(http));
 		OrderResponse order = orderService.create(me.id(), request);
 		return ResponseEntity.created(URI.create("/orders/" + order.orderNo())).body(order);
 	}
