@@ -953,11 +953,16 @@ export interface components {
             /** @description 小計達到這個金額免運，null = 沒有免運 */
             freeShippingThreshold?: components["schemas"]["Money"] | null;
         };
+        /**
+         * @description 超商門市。綠界電子地圖不保證一定回傳門市名稱、地址（#144），所以只有 `id` 必填：
+         *     - 建立訂單時 `name`、`address` 可以不帶、帶 `null` 或空字串，後端都存成「沒有」
+         *     - 回應裡沒有時是 `null`，畫面改顯示「門市代號 xxxxxx」
+         */
         CvsStore: {
             /** @description 門市代號（綠界 `CVSStoreID`） */
             id: string;
-            name: string;
-            address: string;
+            name?: string | null;
+            address?: string | null;
         };
         ShippingInput: {
             method: components["schemas"]["ShippingMethod"];
