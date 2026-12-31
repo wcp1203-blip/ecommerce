@@ -795,7 +795,7 @@ export interface components {
             }[];
             /** @description 後端算出的新總額（`TOTAL_CHANGED` 時） */
             total?: number;
-            /** @description 商品金額上限（`ORDER_TOO_LARGE` 時） */
+            /** @description 上限（`ORDER_TOO_LARGE` 時是商品金額，`TOO_MANY_PENDING_ORDERS` 時是待付款訂單筆數） */
             limit?: number;
         };
         PageMetadata: {
@@ -1681,6 +1681,7 @@ export interface operations {
              *     - `CART_EMPTY`：購物車是空的
              *     - `OUT_OF_STOCK`：有品項庫存不足（`items` 列出哪些）
              *     - `TOTAL_CHANGED`：價格或運費變了，和 `expectedTotal` 不符，請重新顯示結帳頁（`total` 是後端算出的新總額）
+             *     - `TOO_MANY_PENDING_ORDERS`：待付款訂單已達上限（`limit`，目前 3 筆，#137），付款或取消其中一筆後才能再下單
              *     - `ORDER_TOO_LARGE`：商品金額超過超商取貨上限（`limit`，目前 20,000 元，#149），請分成多筆訂單
              */
             409: {
