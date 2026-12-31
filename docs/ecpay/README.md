@@ -270,7 +270,14 @@ sequenceDiagram
 - `Content-Type: application/json`，`Timestamp` 是 Unix 秒，**10 分鐘內有效**。
 - `Data` = 把業務 JSON 做 **URL encode** → **AES-128-CBC、PKCS7 padding**（key = HashKey、IV = HashIV）→ Base64。
 - 回應的 `TransCode=1` 只代表**收到**；要解密 `Data` 看 `RtnCode=1` 才是**成功**。
-- URL encode 的細節（大小寫、空白編成 `+` 還是 `%20`）文件沒講清楚，實作時要用[官方加密範例](https://developers.ecpay.com.tw/7958/)當測試向量，和 `CheckMacValueTests` 一樣先寫測試。
+- 程式在 `EcpayInvoiceClient`、`EcpayAes`（#147），用[官方加密範例](https://developers.ecpay.com.tw/7958/)當測試向量。URL encode 大寫、小寫綠界都收，空白編成 `+` 可以。
+- 金鑰是 `ECPAY_INVOICE_MERCHANT_ID`、`ECPAY_INVOICE_HASH_KEY`、`ECPAY_INVOICE_HASH_IV`。本機測試用官方加密範例頁面公開的 2000132 那組。
+
+### 檢查手機條碼、捐贈碼（CheckBarcode、CheckLoveCode）
+
+- 結帳頁呼叫 `POST /invoices/check`，內容和建立訂單的 `invoice` 一樣。同一個帳號 10 分鐘最多 20 次。
+- 綠界失敗時回 502，前端**讓客人繼續結帳**，不要擋。
+- ⚠️ 測試環境不管填什麼都回「存在」（2026-12-31 試過 `/ZZZZZZZ`、`9999999`），「不存在」的畫面要自己模擬。
 
 ### 開立發票（/B2CInvoice/Issue）
 
@@ -282,8 +289,8 @@ sequenceDiagram
 | `CustomerEmail` | 和 `CustomerPhone` 至少一個 | 訂單的 email |
 | `Print` | `0` 不印、`1` 要印（綠界不代印代寄） | `0` |
 | `Donation` | `1` 捐贈，要填 `LoveCode`，不能印、不能有統編 | 使用者選 |
-| `CarrierType` | 空 = 無載具、`1` 綠界會員載具、`2` 自然人憑證、`3` 手機條碼 | 預設 `1`；手機條碼先用 CheckBarcode 驗 |
-| `CustomerIdentifier` | 統一編號 8 碼，有統編時不能捐贈 | 使用者選填 |
+| `CarrierType` | 空 = 無載具、`1` 綠界會員載具、`2` 自然人憑證、`3` 手機條碼 | 預設 `1`；手機條碼先用 CheckBarcode 驗；**有統編時一定要有載具或印紙本**，我們用 `1` |
+| `CustomerIdentifier` | 統一編號 8 碼，有統編時不能捐贈。無載具又不印會被拒絕（`5000028`，2026-12-31 在測試環境確認）；印紙本要另收抬頭和地址 | 使用者選填 |
 | `TaxType` | `1` 應稅 | `1` |
 | `SalesAmount` | 含稅整數，**= 所有 `ItemAmount` 加總** | `orders.total`（含運費要列成一個品項） |
 | `Items[]` | `ItemName`、`ItemCount`、`ItemWord`（單位）、`ItemPrice`、`ItemAmount` | 從 `order_items` 帶，**加一項運費** |
