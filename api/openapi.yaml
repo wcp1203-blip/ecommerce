@@ -55,6 +55,8 @@ tags:
     description: 後台訂單查詢、出貨、改狀態（#27）
   - name: Admin Returns
     description: 後台審核退貨（#28）。核准後由綠界退款（#29），退款完成才回補庫存、訂單改 `REFUNDED`（#30）
+  - name: Admin Payments
+    description: 後台付款對帳（#22）
   - name: ECPay callbacks
     description: |
       綠界的回呼（#18、#19、#24、#76）。**前端不會呼叫**，列在這裡是讓後端知道要開哪些路徑。
@@ -1023,6 +1025,31 @@ paths:
         '404': { $ref: '#/components/responses/NotFound' }
         '409': { $ref: '#/components/responses/InvalidOrderState' }
 
+  # ───────────── Admin: payments ─────────────
+  /admin/payments/needing-refund:
+    get:
+      tags: [Admin Payments]
+      operationId: adminListPaymentsNeedingRefund
+      summary: 需要人工退款的付款
+      description: |
+        收了錢但訂單不成立的付款（#22），先收到的在前：
+        - 訂單已取消（會員取消、逾時）之後才收到付款。訂單**不會**自動恢復，庫存可能已經賣給別人
+        - 同一張訂單付了兩次，多付的那一筆
+
+        退款後（#29）就不會再出現。
+      parameters:
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/Size'
+      responses:
+        '200':
+          description: 需要退款的付款
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PaymentNeedingRefundPage' }
+        '400': { $ref: '#/components/responses/ValidationError' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+
   # ───────────── ECPay callbacks ─────────────
   /ecpay/payment/notify:
     post:
@@ -1039,9 +1066,11 @@ paths:
            只記錄，**不改付款和訂單狀態**，回 `1|OK`。
         4. **`RtnCode≠1`** → 付款失敗或待確認（例如 `10300066`）。`payments.status` 設 `FAILED`，
            **不改訂單狀態、不出貨**，回 `1|OK`。使用者可以重新付款（新的 `MerchantTradeNo`）。
+           待確認的付款之後可能成功：同一筆 `FAILED` 再收到 `RtnCode=1` 時，照步驟 5～8 處理（#22）。
         5. `TradeAmt` 必須等於 `payments.amount`（#19）。不符 → 不標記已付款，記錄並告警、人工處理，回 `1|OK`。
         6. 這筆付款已經是 `PAID`（重複通知）→ 不再處理，直接回 `1|OK`。`payments.trade_no` 的 UNIQUE 限制是最後一道防線。
-        7. 訂單已取消卻收到付款 → 走 #22 的流程（不自動恢復訂單）。
+        7. 訂單已取消卻收到付款，或同一張訂單重複付款 → 付款記 `PAID`、訂單不變、寫稽核紀錄，回 `1|OK`。
+           後台用 `adminListPaymentsNeedingRefund` 看要退哪幾筆（#22）。
         8. 以上都通過 → 呼叫訂單狀態功能標記已付款（#69），存 `TradeNo`、`PaymentDate`、`PaymentType` 和通知原文，回 `1|OK`。
 
         步驟 3～8 要在**同一個 transaction** 裡完成。
@@ -1640,6 +1669,30 @@ components:
         content:
           type: array
           items: { $ref: '#/components/schemas/ReturnRequest' }
+        page: { $ref: '#/components/schemas/PageMetadata' }
+    RefundReason:
+      type: string
+      description: |
+        - `ORDER_CANCELLED`：訂單已取消之後才收到付款
+        - `DUPLICATE_PAYMENT`：同一張訂單重複付款，這是多付的那一筆
+      enum: [ORDER_CANCELLED, DUPLICATE_PAYMENT]
+    PaymentNeedingRefund:
+      type: object
+      required: [orderNo, merchantTradeNo, tradeNo, amount, paidAt, reason]
+      properties:
+        orderNo: { type: string }
+        merchantTradeNo: { type: string, description: 我們送給綠界的編號 }
+        tradeNo: { type: [string, 'null'], description: 綠界交易編號，在綠界後台用這個找 }
+        amount: { type: integer, description: 要退的金額（新台幣） }
+        paidAt: { type: string, format: date-time }
+        reason: { $ref: '#/components/schemas/RefundReason' }
+    PaymentNeedingRefundPage:
+      type: object
+      required: [content, page]
+      properties:
+        content:
+          type: array
+          items: { $ref: '#/components/schemas/PaymentNeedingRefund' }
         page: { $ref: '#/components/schemas/PageMetadata' }
     OrderStatus:
       type: string
