@@ -114,6 +114,29 @@ public class Shipment {
 		shippedAt = at;
 	}
 
+	/** 綠界建好物流單（#76）。呼叫綠界時訂單被手動改成已出貨的話，狀態不往回改 */
+	void markCreated(String logisticsId, String trackingNo) {
+		this.logisticsId = logisticsId;
+		this.trackingNo = trackingNo;
+		if (status == ShipmentStatus.PENDING) {
+			status = ShipmentStatus.CREATED;
+		}
+	}
+
+	/**
+	 * 綠界的物流通知（#76）。只能往前走，重複或比較舊的通知不改，回傳 false。
+	 */
+	boolean advanceTo(ShipmentStatus next, Instant at) {
+		if (next.step() <= status.step()) {
+			return false;
+		}
+		status = next;
+		if (shippedAt == null) {
+			shippedAt = at;
+		}
+		return true;
+	}
+
 	public String getTrackingNo() {
 		return trackingNo;
 	}
