@@ -5,7 +5,6 @@ import static org.hamcrest.Matchers.contains;
 import static org.hamcrest.Matchers.containsInAnyOrder;
 import static org.hamcrest.Matchers.greaterThan;
 import static org.hamcrest.Matchers.nullValue;
-import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.user;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
@@ -30,6 +29,7 @@ import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.ResultActions;
 import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
 
+import com.ecommerce.TestRequests;
 import com.ecommerce.TestcontainersConfiguration;
 
 /**
@@ -369,19 +369,19 @@ class AdminProductApiTests {
 	// ───────────── 小工具 ─────────────
 
 	/**
-	 * /admin/** 限 ADMIN（SecurityConfig）：user(...).roles("ADMIN") 模擬已登入的管理員。權限本身在 SecurityConfigTests
-	 * 測，這裡只測商品邏輯。
-	 *
-	 * <p>
-	 * CSRF 照真正前端的做法：先打一次 API 拿 XSRF-TOKEN cookie，再把值放進 X-XSRF-TOKEN header。 不用 Spring Security 的
-	 * csrf() 測試工具：它會把共用測試環境裡的 CSRF 設定換成假的，之後跑的 SecurityConfigTests 就拿不到 cookie。
+	 * /admin/** 限 ADMIN（SecurityConfig）：用真的管理員帳號登入（TestRequests.adminSession），
+	 * controller 才拿得到 AuthenticatedUser 寫稽核紀錄（#136）。權限本身在 SecurityConfigTests 測，這裡只測商品邏輯。
+	 * CSRF 照真正前端的做法（TestRequests.xsrf）。
 	 */
 	private MockHttpServletRequestBuilder asAdmin(MockHttpServletRequestBuilder request) throws Exception {
-		Cookie token = mvc.perform(get("/products")).andReturn().getResponse().getCookie("XSRF-TOKEN");
-		return request.with(user("admin@example.com").roles("ADMIN"))
-			.cookie(token)
-			.header("X-XSRF-TOKEN", token.getValue());
+		if (adminSession == null) {
+			adminSession = TestRequests.adminSession(mvc, jdbc);
+		}
+		return request.cookie(adminSession).with(TestRequests.xsrf(mvc));
 	}
+
+	/** 所有測試共用一個管理員（每個測試都註冊一個會碰到註冊次數限制） */
+	private static Cookie adminSession;
 
 	private ResultActions postJson(String url, String json) throws Exception {
 		return mvc.perform(asAdmin(post(url).contentType(MediaType.APPLICATION_JSON).content(json)));

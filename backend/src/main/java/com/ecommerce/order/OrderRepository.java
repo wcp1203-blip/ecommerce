@@ -55,6 +55,54 @@ interface OrderRepository extends JpaRepository<Order, Long> {
 			""")
 	int markPaid(@Param("id") long id, @Param("paidAt") Instant paidAt, @Param("now") Instant now);
 
+	@Query("SELECT o.orderNo FROM CustomerOrder o WHERE o.id = :id")
+	Optional<String> findOrderNo(@Param("id") long id);
+
+	@Lock(LockModeType.PESSIMISTIC_WRITE)
+	@Query("SELECT o FROM CustomerOrder o WHERE o.orderNo = :orderNo")
+	Optional<Order> lockByOrderNo(@Param("orderNo") String orderNo);
+
+	Optional<Order> findByOrderNo(String orderNo);
+
+	/**
+	 * 後台訂單列表（#27）。篩選條件沒給時傳「全部符合」的值（pattern = "%"、全部狀態、很早到很晚的時間），
+	 * 避免「參數是 NULL」的寫法在 PostgreSQL 判斷不出型別（同 ProductRepository.findAdminSummaries）。
+	 * 搜尋比對訂單編號、收件人姓名、電話、Email。
+	 */
+	@Query(value = """
+			SELECT new com.ecommerce.order.AdminOrderSummaryResponse(
+			    o.orderNo, o.status, o.total,
+			    (SELECT COALESCE(SUM(i.quantity), 0) FROM OrderItem i WHERE i.order = o),
+			    o.createdAt, o.recipientName, s.method, s.status)
+			FROM CustomerOrder o JOIN Shipment s ON s.orderId = o.id
+			WHERE o.status IN :statuses
+			  AND o.createdAt >= :from AND o.createdAt < :to
+			  AND (LOWER(o.orderNo) LIKE :pattern ESCAPE '!' OR LOWER(o.recipientName) LIKE :pattern ESCAPE '!'
+			       OR o.recipientPhone LIKE :pattern ESCAPE '!' OR LOWER(o.recipientEmail) LIKE :pattern ESCAPE '!')
+			ORDER BY o.createdAt DESC, o.id DESC
+			""", countQuery = """
+			SELECT COUNT(o) FROM CustomerOrder o
+			WHERE o.status IN :statuses
+			  AND o.createdAt >= :from AND o.createdAt < :to
+			  AND (LOWER(o.orderNo) LIKE :pattern ESCAPE '!' OR LOWER(o.recipientName) LIKE :pattern ESCAPE '!'
+			       OR o.recipientPhone LIKE :pattern ESCAPE '!' OR LOWER(o.recipientEmail) LIKE :pattern ESCAPE '!')
+			""")
+	Page<AdminOrderSummaryResponse> findAdminSummaries(@Param("pattern") String pattern,
+			@Param("statuses") java.util.Collection<OrderStatus> statuses, @Param("from") Instant from,
+			@Param("to") Instant to, Pageable pageable);
+
+	/** 訂單的所有付款嘗試，新的在前（後台訂單詳細用；只讀，付款資料由張的付款模組寫入） */
+	@Query("""
+			SELECT new com.ecommerce.order.PaymentInfo(
+			    p.merchantTradeNo, p.tradeNo, p.paymentType, p.amount, p.status, p.paidAt, p.createdAt)
+			FROM Payment p WHERE p.orderId = :orderId
+			ORDER BY p.createdAt DESC, p.id DESC
+			""")
+	List<PaymentInfo> findPayments(@Param("orderId") long orderId);
+
+	/** 這個會員有幾筆待付款訂單（包含已逾時、還在寬限時間內的：它們還占著庫存） */
+	long countByUserIdAndStatus(Long userId, OrderStatus status);
+
 	@Query("SELECT o.status FROM CustomerOrder o WHERE o.id = :id")
 	Optional<OrderStatus> findStatus(@Param("id") long id);
 

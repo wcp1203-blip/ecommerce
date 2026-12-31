@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import { Geist, Geist_Mono } from "next/font/google";
 import { AuthProvider } from "@/lib/auth";
+import { CartProvider } from "@/lib/cart";
 
 import "./globals.css";
 
@@ -27,7 +28,10 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
     >
       <body className="min-h-full flex flex-col">
         {/* 登入狀態（#59）：Client Component 用 useAuth() 取得 */}
-        <AuthProvider>{children}</AuthProvider>
+        <AuthProvider>
+          {/* 購物車（#55）：useCart()。要在 AuthProvider 裡面，才知道現在有沒有登入 */}
+          <CartProvider>{children}</CartProvider>
+        </AuthProvider>
       </body>
     </html>
   );

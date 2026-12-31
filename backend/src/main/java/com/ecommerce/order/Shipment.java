@@ -42,6 +42,9 @@ public class Shipment {
 	@Column(name = "store_address")
 	private String storeAddress;
 
+	@Column(name = "logistics_id")
+	private String logisticsId;
+
 	@Column(name = "tracking_no")
 	private String trackingNo;
 
@@ -98,6 +101,17 @@ public class Shipment {
 
 	public String getStoreAddress() {
 		return storeAddress;
+	}
+
+	/** 綠界 AllPayLogisticsID（建立物流單後才有，#76） */
+	public String getLogisticsId() {
+		return logisticsId;
+	}
+
+	/** 不透過綠界物流、自行出貨時（後台手動改成 SHIPPED，#27） */
+	void markShippedManually(Instant at) {
+		status = ShipmentStatus.SHIPPED;
+		shippedAt = at;
 	}
 
 	public String getTrackingNo() {

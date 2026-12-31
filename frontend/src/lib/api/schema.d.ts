@@ -386,6 +386,33 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/orders/{orderNo}/returns": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orderNo: components["parameters"]["OrderNo"];
+            };
+            cookie?: never;
+        };
+        /**
+         * 這張訂單的退貨申請
+         * @description 包含被駁回的，新的在前。別人的訂單回 404。
+         */
+        get: operations["listMyOrderReturns"];
+        put?: never;
+        /**
+         * 申請退貨（整筆）
+         * @description 只有自己的、已付款以後（`PAID`、`SHIPPED`、`COMPLETED`）的訂單可以申請。待付款的訂單請用 `cancelMyOrder`。
+         *     同一張訂單已經有申請中、已核准或已退款的退貨時回 409 `RETURN_ALREADY_REQUESTED`；被駁回的可以重新申請。
+         */
+        post: operations["requestReturn"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/admin/products": {
         parameters: {
             query?: never;
@@ -630,6 +657,70 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/admin/returns": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * 退貨申請列表
+         * @description 先申請的在前（先處理）。
+         */
+        get: operations["adminListReturns"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/admin/returns/{returnId}/approve": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                returnId: components["schemas"]["Id"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 核准退貨
+         * @description 只有 `REQUESTED` 可以審核。核准後狀態 `APPROVED`，等綠界退款（#29）。
+         */
+        post: operations["adminApproveReturn"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/admin/returns/{returnId}/reject": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                returnId: components["schemas"]["Id"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 駁回退貨
+         * @description 只有 `REQUESTED` 可以審核。一定要寫原因（客人看得到）。駁回後客人可以重新申請。
+         */
+        post: operations["adminRejectReturn"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/ecpay/payment/notify": {
         parameters: {
             query?: never;
@@ -795,7 +886,7 @@ export interface components {
             }[];
             /** @description 後端算出的新總額（`TOTAL_CHANGED` 時） */
             total?: number;
-            /** @description 商品金額上限（`ORDER_TOO_LARGE` 時） */
+            /** @description 上限（`ORDER_TOO_LARGE` 時是商品金額，`TOO_MANY_PENDING_ORDERS` 時是待付款訂單筆數） */
             limit?: number;
         };
         PageMetadata: {
@@ -953,11 +1044,16 @@ export interface components {
             /** @description 小計達到這個金額免運，null = 沒有免運 */
             freeShippingThreshold?: components["schemas"]["Money"] | null;
         };
+        /**
+         * @description 超商門市。綠界電子地圖不保證一定回傳門市名稱、地址（#144），所以只有 `id` 必填：
+         *     - 建立訂單時 `name`、`address` 可以不帶、帶 `null` 或空字串，後端都存成「沒有」
+         *     - 回應裡沒有時是 `null`，畫面改顯示「門市代號 xxxxxx」
+         */
         CvsStore: {
             /** @description 門市代號（綠界 `CVSStoreID`） */
             id: string;
-            name: string;
-            address: string;
+            name?: string | null;
+            address?: string | null;
         };
         ShippingInput: {
             method: components["schemas"]["ShippingMethod"];
@@ -984,6 +1080,74 @@ export interface components {
             shippedAt?: string | null;
         };
         /**
+         * @description 發票開法（#147）：
+         *     - `MEMBER_CARRIER`：綠界會員載具（預設，不用填任何東西，用 Email 查詢）
+         *     - `MOBILE_BARCODE`：手機條碼，`carrierNum` 是「/」開頭共 8 碼（大寫英數或 `.+-`）
+         *     - `CITIZEN_CERT`：自然人憑證，`carrierNum` 是 2 個大寫英文 + 14 個數字
+         *     - `DONATION`：捐贈，`loveCode` 是 3–7 位數字
+         *     - `COMPANY`：打統一編號，`taxId` 是 8 位數字（會檢查檢查碼）。不能捐贈、沒有載具
+         * @enum {string}
+         */
+        InvoiceType: "MEMBER_CARRIER" | "MOBILE_BARCODE" | "CITIZEN_CERT" | "DONATION" | "COMPANY";
+        /**
+         * @description 只填選到的那一種需要的欄位，多填或格式不對回 400（`errors[0].field` = `invoice.valid`）。
+         *     目前只檢查格式；手機條碼、捐贈碼是否真的存在要等綠界驗證 API（張，#147）。
+         */
+        InvoiceInput: {
+            type: components["schemas"]["InvoiceType"];
+            /** @example /ABC1234 */
+            carrierNum?: string | null;
+            /** @example 168001 */
+            loveCode?: string | null;
+            /** @example 04595257 */
+            taxId?: string | null;
+        };
+        OrderInvoice: {
+            type: components["schemas"]["InvoiceType"];
+            carrierNum?: string | null;
+            loveCode?: string | null;
+            taxId?: string | null;
+            /**
+             * @description `PENDING` 待開立（付款後開立，#25）、`ISSUED` 已開立、`VOID` 已作廢
+             * @enum {string}
+             */
+            status: "PENDING" | "ISSUED" | "VOID";
+            /** @example AB12345678 */
+            invoiceNo?: string | null;
+            /** Format: date-time */
+            invoiceDate?: string | null;
+        };
+        /**
+         * @description - `REQUESTED`：已申請，等審核
+         *     - `APPROVED`：已核准，等退款
+         *     - `REJECTED`：已駁回（`reviewNote` 是原因，可以重新申請）
+         *     - `REFUNDED`：已退款
+         * @enum {string}
+         */
+        ReturnStatus: "REQUESTED" | "APPROVED" | "REJECTED" | "REFUNDED";
+        ReturnRequest: {
+            id: components["schemas"]["Id"];
+            orderNo: components["schemas"]["OrderNo"];
+            status: components["schemas"]["ReturnStatus"];
+            reason: string;
+            /** @description 審核備註，駁回時是原因 */
+            reviewNote?: string | null;
+            /** Format: date-time */
+            createdAt: string;
+            /** Format: date-time */
+            reviewedAt?: string | null;
+            /** Format: date-time */
+            refundedAt?: string | null;
+            /** @description 只有後台 API 會回傳 */
+            userId?: components["schemas"]["Id"];
+            /** @description 審核的管理員，只有後台 API 會回傳 */
+            reviewerId?: components["schemas"]["Id"] | null;
+        };
+        ReturnRequestPage: {
+            content: components["schemas"]["ReturnRequest"][];
+            page: components["schemas"]["PageMetadata"];
+        };
+        /**
          * @description - `PENDING_PAYMENT`：待付款（逾 `expiresAt` 自動取消）
          *     - `PAID`：已付款，待出貨
          *     - `SHIPPED`：已出貨
@@ -1008,6 +1172,8 @@ export interface components {
             shipping: components["schemas"]["ShippingInput"];
             /** @description 結帳頁顯示給客人的總額。有帶的話，後端算出來不同就回 409 `TOTAL_CHANGED`，避免客人付到沒看過的金額 */
             expectedTotal?: components["schemas"]["Money"];
+            /** @description 發票開法（#147），不帶 = 綠界會員載具 */
+            invoice?: components["schemas"]["InvoiceInput"];
         };
         /** @description 下單當時的品名與價格快照，之後改商品不影響 */
         OrderItem: {
@@ -1028,6 +1194,8 @@ export interface components {
             total: components["schemas"]["Money"];
             recipient: components["schemas"]["Recipient"];
             shipment: components["schemas"]["Shipment"];
+            /** @description 發票。2026-12-30 之前建立的訂單沒有，是 null */
+            invoice?: components["schemas"]["OrderInvoice"] | null;
             /**
              * Format: date-time
              * @description 付款期限
@@ -1681,6 +1849,7 @@ export interface operations {
              *     - `CART_EMPTY`：購物車是空的
              *     - `OUT_OF_STOCK`：有品項庫存不足（`items` 列出哪些）
              *     - `TOTAL_CHANGED`：價格或運費變了，和 `expectedTotal` 不符，請重新顯示結帳頁（`total` 是後端算出的新總額）
+             *     - `TOO_MANY_PENDING_ORDERS`：待付款訂單已達上限（`limit`，目前 3 筆，#137），付款或取消其中一筆後才能再下單
              *     - `ORDER_TOO_LARGE`：商品金額超過超商取貨上限（`limit`，目前 20,000 元，#149），請分成多筆訂單
              */
             409: {
@@ -1775,6 +1944,71 @@ export interface operations {
             401: components["responses"]["Unauthorized"];
             404: components["responses"]["NotFound"];
             409: components["responses"]["InvalidOrderState"];
+        };
+    };
+    listMyOrderReturns: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orderNo: components["parameters"]["OrderNo"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 退貨申請 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReturnRequest"][];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    requestReturn: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orderNo: components["parameters"]["OrderNo"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    /** @description 退貨原因 */
+                    reason: string;
+                };
+            };
+        };
+        responses: {
+            /** @description 已送出申請 */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReturnRequest"];
+                };
+            };
+            400: components["responses"]["ValidationError"];
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["NotFound"];
+            /** @description `INVALID_ORDER_STATE`（還沒付款、已取消、已退款）或 `RETURN_ALREADY_REQUESTED` */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
         };
     };
     adminListProducts: {
@@ -2206,6 +2440,101 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["AdminOrder"];
+                };
+            };
+            400: components["responses"]["ValidationError"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["InvalidOrderState"];
+        };
+    };
+    adminListReturns: {
+        parameters: {
+            query?: {
+                status?: components["schemas"]["ReturnStatus"];
+                /** @description 頁碼，從 0 開始 */
+                page?: components["parameters"]["Page"];
+                /** @description 每頁筆數 */
+                size?: components["parameters"]["Size"];
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 退貨申請 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReturnRequestPage"];
+                };
+            };
+            400: components["responses"]["ValidationError"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+        };
+    };
+    adminApproveReturn: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                returnId: components["schemas"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": {
+                    /** @description 備註（客人看得到） */
+                    note?: string;
+                };
+            };
+        };
+        responses: {
+            /** @description 審核後的退貨申請 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReturnRequest"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["InvalidOrderState"];
+        };
+    };
+    adminRejectReturn: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                returnId: components["schemas"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    note: string;
+                };
+            };
+        };
+        responses: {
+            /** @description 審核後的退貨申請 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReturnRequest"];
                 };
             };
             400: components["responses"]["ValidationError"];

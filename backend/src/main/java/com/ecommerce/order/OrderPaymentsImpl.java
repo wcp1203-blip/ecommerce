@@ -2,8 +2,10 @@ package com.ecommerce.order;
 
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
+import java.util.Map;
 import java.util.Optional;
 
+import com.ecommerce.audit.AuditLogger;
 import com.ecommerce.payment.OrderPayments;
 
 import org.springframework.context.ApplicationEventPublisher;
@@ -19,10 +21,13 @@ class OrderPaymentsImpl implements OrderPayments {
 
 	private final OrderRepository orders;
 
+	private final AuditLogger audit;
+
 	private final ApplicationEventPublisher events;
 
-	OrderPaymentsImpl(OrderRepository orders, ApplicationEventPublisher events) {
+	OrderPaymentsImpl(OrderRepository orders, AuditLogger audit, ApplicationEventPublisher events) {
 		this.orders = orders;
+		this.audit = audit;
 		this.events = events;
 	}
 
@@ -48,6 +53,10 @@ class OrderPaymentsImpl implements OrderPayments {
 	@Transactional(propagation = Propagation.MANDATORY)
 	public MarkPaidResult markPaid(long orderId, Instant paidAt) {
 		if (orders.markPaid(orderId, paidAt, Instant.now().truncatedTo(ChronoUnit.MICROS)) == 1) {
+			// 綠界通知觸發的，沒有操作者
+			audit.record(AuditLogger.SYSTEM, "ORDER_PAID", "ORDER", orders.findOrderNo(orderId).orElseThrow(),
+					Map.of("status", OrderStatus.PENDING_PAYMENT),
+					Map.of("status", OrderStatus.PAID, "paidAt", paidAt.toString()));
 			// 監聽者用 @TransactionalEventListener(AFTER_COMMIT)：付款的 transaction 真的成功了才會收到
 			events.publishEvent(new OrderPaidEvent(orderId));
 			return MarkPaidResult.MARKED;
