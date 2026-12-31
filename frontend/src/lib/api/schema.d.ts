@@ -724,6 +724,30 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/admin/payments/needing-refund": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * 需要人工退款的付款
+         * @description 收了錢但訂單不成立的付款（#22），先收到的在前：
+         *     - 訂單已取消（會員取消、逾時）之後才收到付款。訂單**不會**自動恢復，庫存可能已經賣給別人
+         *     - 同一張訂單付了兩次，多付的那一筆
+         *
+         *     退款後（#29）就不會再出現。
+         */
+        get: operations["adminListPaymentsNeedingRefund"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/ecpay/payment/notify": {
         parameters: {
             query?: never;
@@ -744,9 +768,11 @@ export interface paths {
          *        只記錄，**不改付款和訂單狀態**，回 `1|OK`。
          *     4. **`RtnCode≠1`** → 付款失敗或待確認（例如 `10300066`）。`payments.status` 設 `FAILED`，
          *        **不改訂單狀態、不出貨**，回 `1|OK`。使用者可以重新付款（新的 `MerchantTradeNo`）。
+         *        待確認的付款之後可能成功：同一筆 `FAILED` 再收到 `RtnCode=1` 時，照步驟 5～8 處理（#22）。
          *     5. `TradeAmt` 必須等於 `payments.amount`（#19）。不符 → 不標記已付款，記錄並告警、人工處理，回 `1|OK`。
          *     6. 這筆付款已經是 `PAID`（重複通知）→ 不再處理，直接回 `1|OK`。`payments.trade_no` 的 UNIQUE 限制是最後一道防線。
-         *     7. 訂單已取消卻收到付款 → 走 #22 的流程（不自動恢復訂單）。
+         *     7. 訂單已取消卻收到付款，或同一張訂單重複付款 → 付款記 `PAID`、訂單不變、寫稽核紀錄，回 `1|OK`。
+         *        後台用 `adminListPaymentsNeedingRefund` 看要退哪幾筆（#22）。
          *     8. 以上都通過 → 呼叫訂單狀態功能標記已付款（#69），存 `TradeNo`、`PaymentDate`、`PaymentType` 和通知原文，回 `1|OK`。
          *
          *     步驟 3～8 要在**同一個 transaction** 裡完成。
@@ -1148,6 +1174,28 @@ export interface components {
         };
         ReturnRequestPage: {
             content: components["schemas"]["ReturnRequest"][];
+            page: components["schemas"]["PageMetadata"];
+        };
+        /**
+         * @description - `ORDER_CANCELLED`：訂單已取消之後才收到付款
+         *     - `DUPLICATE_PAYMENT`：同一張訂單重複付款，這是多付的那一筆
+         * @enum {string}
+         */
+        RefundReason: "ORDER_CANCELLED" | "DUPLICATE_PAYMENT";
+        PaymentNeedingRefund: {
+            orderNo: string;
+            /** @description 我們送給綠界的編號 */
+            merchantTradeNo: string;
+            /** @description 綠界交易編號，在綠界後台用這個找 */
+            tradeNo: string | null;
+            /** @description 要退的金額（新台幣） */
+            amount: number;
+            /** Format: date-time */
+            paidAt: string;
+            reason: components["schemas"]["RefundReason"];
+        };
+        PaymentNeedingRefundPage: {
+            content: components["schemas"]["PaymentNeedingRefund"][];
             page: components["schemas"]["PageMetadata"];
         };
         /**
@@ -2546,6 +2594,34 @@ export interface operations {
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
             409: components["responses"]["InvalidOrderState"];
+        };
+    };
+    adminListPaymentsNeedingRefund: {
+        parameters: {
+            query?: {
+                /** @description 頁碼，從 0 開始 */
+                page?: components["parameters"]["Page"];
+                /** @description 每頁筆數 */
+                size?: components["parameters"]["Size"];
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 需要退款的付款 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PaymentNeedingRefundPage"];
+                };
+            };
+            400: components["responses"]["ValidationError"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
         };
     };
     ecpayPaymentNotify: {
