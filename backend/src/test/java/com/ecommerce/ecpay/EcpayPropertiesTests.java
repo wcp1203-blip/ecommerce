@@ -95,7 +95,7 @@ class EcpayPropertiesTests {
 	@Test
 	void 沒有物流特店編號就啟動失敗() {
 		assertThatThrownBy(() -> new EcpayProperties(false, URI.create("https://flover.tw"),
-				new EcpayProperties.Logistics(" ", null, null, null, null), null))
+				new EcpayProperties.Logistics(" ", null, null, null, null), null, null))
 			.isInstanceOf(IllegalArgumentException.class);
 	}
 
