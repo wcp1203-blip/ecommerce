@@ -53,6 +53,12 @@ public class AdminProductService {
 		});
 	}
 
+	/**
+	 * 這些 slug 已經被固定網址用掉（例如 GET /products/ranking 是熱門排行），
+	 * 商品如果叫這個名字，商品頁會永遠打不開，所以當成「已被使用」。
+	 */
+	static final java.util.Set<String> RESERVED_SLUGS = java.util.Set.of("ranking");
+
 	@Transactional(readOnly = true)
 	public AdminProductResponse getProduct(long productId) {
 		return AdminProductResponse.from(findProduct(productId));
@@ -61,7 +67,7 @@ public class AdminProductService {
 	/** 新增商品，一律是草稿（DRAFT） */
 	@Transactional
 	public AdminProductResponse createProduct(AdminProductCreateRequest request) {
-		if (products.existsBySlug(request.slug())) {
+		if (RESERVED_SLUGS.contains(request.slug()) || products.existsBySlug(request.slug())) {
 			throw slugTaken(request.slug());
 		}
 		Product product = new Product(request.name(), request.slug(),
@@ -81,7 +87,8 @@ public class AdminProductService {
 	public AdminProductResponse updateProduct(long productId, AdminProductUpdateRequest request) {
 		Product product = findProduct(productId);
 
-		if (request.slug() != null && products.existsBySlugAndIdNot(request.slug(), productId)) {
+		if (request.slug() != null && (RESERVED_SLUGS.contains(request.slug())
+				|| products.existsBySlugAndIdNot(request.slug(), productId))) {
 			throw slugTaken(request.slug());
 		}
 		if (request.status() == ProductStatus.ACTIVE

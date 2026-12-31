@@ -1,6 +1,7 @@
 package com.ecommerce.product;
 
 import java.util.Collection;
+import java.util.List;
 import java.util.Optional;
 
 import org.springframework.data.domain.Page;
@@ -56,6 +57,21 @@ interface ProductRepository extends JpaRepository<Product, Long> {
 			""")
 	Page<ProductSummaryRow> findActiveSummaries(@Param("pattern") String pattern, @Param("sort") String sort,
 			Pageable pageable);
+
+	/**
+	 * 指定 id 的上架商品摘要（熱門排行用，#41）。條件和前台列表一樣：ACTIVE、至少一個啟用中規格。
+	 * 順序不保證，呼叫端自己排。
+	 */
+	@Query("""
+			SELECT new com.ecommerce.product.ProductSummaryRow(
+			    p.id, p.slug, p.name,
+			    MIN(v.price), MAX(v.price),
+			    MAX(CASE WHEN v.stock > 0 THEN 1 ELSE 0 END))
+			FROM Product p JOIN p.variants v
+			WHERE p.id IN :ids AND p.status = com.ecommerce.product.ProductStatus.ACTIVE AND v.active = true
+			GROUP BY p.id, p.slug, p.name
+			""")
+	List<ProductSummaryRow> findActiveSummariesByIds(@Param("ids") Collection<Long> ids);
 
 	/**
 	 * 後台商品列表：包含草稿、封存，也包含還沒有任何規格的商品。
