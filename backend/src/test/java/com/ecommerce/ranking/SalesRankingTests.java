@@ -1,7 +1,6 @@
 package com.ecommerce.ranking;
 
 import static org.assertj.core.api.Assertions.assertThat;
-import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.user;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
@@ -205,7 +204,8 @@ class SalesRankingTests {
 
 	@Test
 	void 商品網址代稱不能叫ranking_不然商品頁會被排行蓋掉() throws Exception {
-		mvc.perform(post("/admin/products").with(user("admin@example.com").roles("ADMIN"))
+		Cookie admin = TestRequests.adminSession(mvc, jdbc);
+		mvc.perform(post("/admin/products").cookie(admin)
 			.with(TestRequests.xsrf(mvc))
 			.contentType(MediaType.APPLICATION_JSON)
 			.content("{\"name\": \"排行\", \"slug\": \"ranking\"}"))

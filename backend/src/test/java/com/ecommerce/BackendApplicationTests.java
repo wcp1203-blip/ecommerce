@@ -30,7 +30,8 @@ class BackendApplicationTests {
 
 		assertThat(tables).containsExactlyInAnyOrder(
 				"users", "products", "product_variants", "product_images",
-				"carts", "cart_items", "orders", "order_items", "payments", "shipments");
+				"carts", "cart_items", "orders", "order_items", "payments", "shipments", "invoices", "invoice_allowances",
+				"audit_logs", "return_requests");
 	}
 
 }

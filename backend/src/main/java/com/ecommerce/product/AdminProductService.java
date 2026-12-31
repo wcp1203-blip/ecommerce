@@ -13,6 +13,7 @@ import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import com.ecommerce.audit.AuditLogger;
 import com.ecommerce.common.error.ApiException;
 import com.ecommerce.common.error.ErrorCode;
 
@@ -29,11 +30,29 @@ public class AdminProductService {
 
 	private final ProductImageRepository images;
 
+	private final AuditLogger audit;
+
 	AdminProductService(ProductRepository products, ProductVariantRepository variants,
-			ProductImageRepository images) {
+			ProductImageRepository images, AuditLogger audit) {
 		this.products = products;
 		this.variants = variants;
 		this.images = images;
+		this.audit = audit;
+	}
+
+	/** 稽核紀錄裡商品存這些欄位（#136） */
+	record ProductSnapshot(String name, String slug, String description, ProductStatus status) {
+		static ProductSnapshot of(Product p) {
+			return new ProductSnapshot(p.getName(), p.getSlug(), p.getDescription(), p.getStatus());
+		}
+	}
+
+	/** 稽核紀錄裡規格存這些欄位：價格、庫存被改時查得到是誰改的 */
+	record VariantSnapshot(Long productId, String sku, String name, int price, int stock, boolean active) {
+		static VariantSnapshot of(ProductVariant v) {
+			return new VariantSnapshot(v.getProduct().getId(), v.getSku(), v.getName(), v.getPrice(), v.getStock(),
+					v.isActive());
+		}
 	}
 
 	/** 後台商品列表。status 是 null 時列出全部狀態。 */
@@ -66,7 +85,7 @@ public class AdminProductService {
 
 	/** 新增商品，一律是草稿（DRAFT） */
 	@Transactional
-	public AdminProductResponse createProduct(AdminProductCreateRequest request) {
+	public AdminProductResponse createProduct(long actorId, AdminProductCreateRequest request) {
 		if (RESERVED_SLUGS.contains(request.slug()) || products.existsBySlug(request.slug())) {
 			throw slugTaken(request.slug());
 		}
@@ -74,6 +93,7 @@ public class AdminProductService {
 				Objects.requireNonNullElse(request.description(), ""));
 		products.save(product);
 		flush(products);
+		audit.record(actorId, "PRODUCT_CREATED", "PRODUCT", product.getId(), null, ProductSnapshot.of(product));
 		return AdminProductResponse.from(product);
 	}
 
@@ -84,8 +104,9 @@ public class AdminProductService {
 	 * 改了它的欄位，JPA 會在交易結束前自動比對、產生 UPDATE（這叫 dirty checking）。
 	 */
 	@Transactional
-	public AdminProductResponse updateProduct(long productId, AdminProductUpdateRequest request) {
+	public AdminProductResponse updateProduct(long actorId, long productId, AdminProductUpdateRequest request) {
 		Product product = findProduct(productId);
+		ProductSnapshot before = ProductSnapshot.of(product);
 
 		if (request.slug() != null && (RESERVED_SLUGS.contains(request.slug())
 				|| products.existsBySlugAndIdNot(request.slug(), productId))) {
@@ -111,12 +132,16 @@ public class AdminProductService {
 
 		// 先把 UPDATE 送出去，updatedAt 才會更新（@PreUpdate），回應裡的時間才是新的
 		flush(products);
+		ProductSnapshot after = ProductSnapshot.of(product);
+		if (!after.equals(before)) {
+			audit.record(actorId, "PRODUCT_UPDATED", "PRODUCT", productId, before, after);
+		}
 		return AdminProductResponse.from(product);
 	}
 
 	/** 在商品底下新增規格，預設啟用 */
 	@Transactional
-	public AdminVariantResponse createVariant(long productId, AdminVariantCreateRequest request) {
+	public AdminVariantResponse createVariant(long actorId, long productId, AdminVariantCreateRequest request) {
 		Product product = findProduct(productId);
 		if (variants.existsBySku(request.sku())) {
 			throw skuTaken(request.sku());
@@ -125,6 +150,7 @@ public class AdminProductService {
 				Objects.requireNonNullElse(request.stock(), 0));
 		variants.save(variant);
 		flush(variants);
+		audit.record(actorId, "VARIANT_CREATED", "VARIANT", variant.getId(), null, VariantSnapshot.of(variant));
 		return AdminVariantResponse.from(variant);
 	}
 
@@ -139,9 +165,10 @@ public class AdminProductService {
 	 * </ol>
 	 */
 	@Transactional
-	public AdminVariantResponse updateVariant(long variantId, AdminVariantUpdateRequest request) {
+	public AdminVariantResponse updateVariant(long actorId, long variantId, AdminVariantUpdateRequest request) {
 		ProductVariant variant = variants.findById(variantId)
 			.orElseThrow(() -> new ApiException(ErrorCode.NOT_FOUND, "找不到規格 " + variantId));
+		VariantSnapshot before = VariantSnapshot.of(variant);
 
 		if (request.version() != variant.getVersion()) {
 			throw new ApiException(ErrorCode.VERSION_CONFLICT, "資料已被其他人修改，請重新整理後再試");
@@ -168,6 +195,10 @@ public class AdminProductService {
 
 		// version 是在 UPDATE 送出時才加 1，所以要先 flush，回應裡才是新的 version
 		flush(variants);
+		VariantSnapshot after = VariantSnapshot.of(variant);
+		if (!after.equals(before)) {
+			audit.record(actorId, "VARIANT_UPDATED", "VARIANT", variantId, before, after);
+		}
 		return AdminVariantResponse.from(variant);
 	}
 

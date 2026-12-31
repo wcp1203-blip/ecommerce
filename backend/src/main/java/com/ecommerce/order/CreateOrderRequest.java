@@ -1,5 +1,6 @@
 package com.ecommerce.order;
 
+import com.ecommerce.invoice.InvoiceRequest;
 import com.ecommerce.logistics.ShippingMethod;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.Email;
@@ -13,9 +14,15 @@ import jakarta.validation.constraints.Size;
  * POST /orders 的 body（openapi.yaml 的 CreateOrderRequest）。品項和價格不從前端拿，一律用購物車和資料庫的價格。
  *
  * @param expectedTotal 結帳頁顯示給客人的總額，可以不帶。有帶而且和後端算的不同就回 409 TOTAL_CHANGED
+ * @param invoice 發票選項（#147），不帶 = 綠界會員載具
  */
 record CreateOrderRequest(@Valid @NotNull Recipient recipient, @Valid @NotNull Shipping shipping,
-		@Min(0) Integer expectedTotal) {
+		@Min(0) Integer expectedTotal, @Valid InvoiceRequest invoice) {
+
+	/** 沒帶發票選項時用預設（綠界會員載具） */
+	InvoiceRequest invoiceOrDefault() {
+		return invoice == null ? InvoiceRequest.DEFAULT : invoice;
+	}
 
 	/**
 	 * 收件人。規則照綠界超商物流（#146），不符合的話付款後才會建物流單失敗，所以下單時就擋：
