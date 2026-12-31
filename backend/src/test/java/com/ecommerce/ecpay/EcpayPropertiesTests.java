@@ -9,7 +9,8 @@ import org.junit.jupiter.api.Test;
 
 class EcpayPropertiesTests {
 
-	static final EcpayProperties.Logistics LOGISTICS = new EcpayProperties.Logistics("2000933");
+	static final EcpayProperties.Logistics LOGISTICS = new EcpayProperties.Logistics("2000933", null, null, null,
+			null);
 
 	@Test
 	void 測試環境用stage網址() {
@@ -83,9 +84,18 @@ class EcpayPropertiesTests {
 	}
 
 	@Test
+	void 物流金鑰或寄件人沒設定就不能建單_toString不印出金鑰和個資() {
+		assertThat(LOGISTICS.configured()).isFalse();
+		assertThat(new EcpayProperties.Logistics("2000933", "key", "iv", " ", "0912345678").configured()).isFalse();
+		var logistics = new EcpayProperties.Logistics("2000933", "secret-key", "secret-iv", "王大明", "0912345678");
+		assertThat(logistics.configured()).isTrue();
+		assertThat(logistics.toString()).contains("2000933").doesNotContain("secret", "王大明", "0912345678");
+	}
+
+	@Test
 	void 沒有物流特店編號就啟動失敗() {
 		assertThatThrownBy(() -> new EcpayProperties(false, URI.create("https://flover.tw"),
-				new EcpayProperties.Logistics(" "), null, null))
+				new EcpayProperties.Logistics(" ", null, null, null, null), null))
 			.isInstanceOf(IllegalArgumentException.class);
 	}
 

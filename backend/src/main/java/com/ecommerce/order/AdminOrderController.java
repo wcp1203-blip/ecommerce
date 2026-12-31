@@ -23,7 +23,7 @@ import org.springframework.web.bind.annotation.RestController;
 
 /**
  * 後台訂單 API（openapi.yaml 的 Admin Orders，#27）。限 ADMIN（SecurityConfig 的 /admin/**）。
- * 建立綠界物流單 POST /admin/orders/{orderNo}/shipment 是 #76（張），不在這裡。
+ * 建立綠界物流單 POST /admin/orders/{orderNo}/shipment 在 {@link ShipmentController}（#76，張）。
  */
 @RestController
 @RequestMapping("/admin/orders")

@@ -1,6 +1,8 @@
 package com.ecommerce.payment;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.tuple;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
@@ -365,6 +367,21 @@ class PaymentTests {
 		}
 
 		@Test
+		void 先收到待確認_之後同一筆付款成功_訂單要變成已付款() throws Exception {
+			Member member = member();
+			String orderNo = pendingOrder(member, 500);
+			Map<String, String> form = paymentForm(member, orderNo);
+
+			// 10300066：付款結果待確認。之後綠界確認成功，用同一個 MerchantTradeNo 再通知一次
+			sendNotification(notification(form, Map.of("RtnCode", "10300066", "RtnMsg", "待確認")));
+			assertThat(orderStatus(orderNo)).isEqualTo("PENDING_PAYMENT");
+			sendNotification(notification(form, Map.of()));
+
+			assertThat(payment(form).getStatus()).isEqualTo(Payment.Status.PAID);
+			assertThat(orderStatus(orderNo)).isEqualTo("PAID");
+		}
+
+		@Test
 		void 已付款後才到的失敗通知不會蓋掉PAID() throws Exception {
 			Member member = member();
 			String orderNo = pendingOrder(member, 500);
@@ -403,6 +420,55 @@ class PaymentTests {
 			assertThat(result.getResponse().getContentAsString()).isEqualTo("1|OK");
 			assertThat(payment(form).getStatus()).isEqualTo(Payment.Status.PAID);
 			assertThat(orderStatus(orderNo)).isEqualTo("CANCELLED");
+		}
+
+		@Test
+		void 取消後才付款和重複付款_後台查得到要退哪幾筆_退款後就不見() throws Exception {
+			Member member = member();
+			Cookie admin = TestRequests.adminSession(mvc, jdbc);
+			// 正常付款：不用退
+			String normal = pendingOrder(member, 500);
+			sendNotification(notification(paymentForm(member, normal), Map.of()));
+			// 取消後才付款
+			String cancelled = pendingOrder(member, 600);
+			Map<String, String> late = paymentForm(member, cancelled);
+			jdbc.update("UPDATE orders SET status = 'CANCELLED' WHERE order_no = ?", cancelled);
+			sendNotification(notification(late, Map.of()));
+			// 開兩個付款頁都付了：只退後付的那一筆
+			String twice = pendingOrder(member, 700);
+			Map<String, String> first = paymentForm(member, twice);
+			Map<String, String> second = paymentForm(member, twice);
+			sendNotification(notification(first, Map.of("PaymentDate", "2026/12/22 10:15:30")));
+			sendNotification(notification(second, Map.of("PaymentDate", "2026/12/22 10:16:30")));
+
+			List<Map<String, Object>> found = needingRefund(admin, normal, cancelled, twice);
+			assertThat(found).extracting(p -> p.get("merchantTradeNo"), p -> p.get("reason"), p -> p.get("amount"))
+				.containsExactlyInAnyOrder(
+						tuple(late.get("MerchantTradeNo"), "ORDER_CANCELLED", 600),
+						tuple(second.get("MerchantTradeNo"), "DUPLICATE_PAYMENT", 700));
+			assertThat(jdbc.queryForObject("SELECT count(*) FROM audit_logs WHERE action = 'PAYMENT_NEEDS_REFUND' AND target_id IN (?, ?)",
+					Integer.class, late.get("MerchantTradeNo"), second.get("MerchantTradeNo"))).isEqualTo(2);
+
+			jdbc.update("UPDATE payments SET status = 'REFUNDED' WHERE merchant_trade_no IN (?, ?)",
+					late.get("MerchantTradeNo"), second.get("MerchantTradeNo"));
+			assertThat(needingRefund(admin, normal, cancelled, twice)).isEmpty();
+		}
+
+		/** 後台「需要退款」列表裡，屬於這幾張訂單的（資料庫和其他測試共用） */
+		List<Map<String, Object>> needingRefund(Cookie admin, String... orderNos) throws Exception {
+			String body = mvc.perform(get("/admin/payments/needing-refund?size=100").cookie(admin))
+				.andExpect(status().isOk())
+				.andReturn()
+				.getResponse()
+				.getContentAsString();
+			List<Map<String, Object>> content = JsonPath.read(body, "$.content");
+			return content.stream().filter(p -> List.of(orderNos).contains(p.get("orderNo"))).toList();
+		}
+
+		@Test
+		void 需要退款列表限ADMIN() throws Exception {
+			mvc.perform(get("/admin/payments/needing-refund")).andExpect(status().isUnauthorized());
+			mvc.perform(get("/admin/payments/needing-refund").cookie(member().session())).andExpect(status().isForbidden());
 		}
 
 		@Test

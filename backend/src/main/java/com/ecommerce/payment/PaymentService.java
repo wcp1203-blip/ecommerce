@@ -13,6 +13,7 @@ import java.util.Map;
 import java.util.StringJoiner;
 import java.util.regex.Pattern;
 
+import com.ecommerce.audit.AuditLogger;
 import com.ecommerce.common.error.ApiException;
 import com.ecommerce.common.error.ErrorCode;
 import com.ecommerce.ecpay.CheckMacValue;
@@ -63,14 +64,17 @@ public class PaymentService {
 
 	private final Clock clock;
 
+	private final AuditLogger audit;
+
 	private final SecureRandom random = new SecureRandom();
 
 	public PaymentService(EcpayProperties ecpay, ObjectProvider<OrderPayments> orders, PaymentRepository payments,
-			ObjectProvider<Clock> clock) {
+			ObjectProvider<Clock> clock, AuditLogger audit) {
 		this.ecpay = ecpay;
 		this.orders = orders;
 		this.payments = payments;
 		this.clock = clock.getIfAvailable(Clock::systemUTC);
+		this.audit = audit;
 		if (!ecpay.payment().configured()) {
 			log.warn("綠界金流金鑰沒有設定（ECPAY_PAYMENT_*），付款功能停用");
 		}
@@ -206,8 +210,9 @@ public class PaymentService {
 			return NotifyReply.ok();
 		}
 
-		// 6.（提前）已經處理過：不管這次通知說什麼都不再改（失敗的重送不能把 PAID 蓋成 FAILED）
-		if (payment.getStatus() != Payment.Status.PENDING) {
+		// 6.（提前）已經收到錢：不管這次通知說什麼都不再改（失敗的重送不能把 PAID 蓋成 FAILED）。
+		// FAILED 不算處理完：「結果待確認」（10300066）也記成 FAILED，之後同一筆可能再通知付款成功（#22）
+		if (payment.getStatus() == Payment.Status.PAID || payment.getStatus() == Payment.Status.REFUNDED) {
 			log.info("重複的付款通知（付款已是 {}）：{}", payment.getStatus(), summary(params));
 			return NotifyReply.ok();
 		}
@@ -233,8 +238,14 @@ public class PaymentService {
 		MarkPaidResult result = this.orders.getObject().markPaid(payment.getOrderId(), paidAt);
 		switch (result) {
 			case MARKED -> log.info("付款成功：{}", summary(params));
-			case ALREADY_PAID -> log.error("【需要退款】訂單已經付過款，這筆是重複付款：{}", summary(params));
-			case NOT_PAYABLE -> log.error("【需要退款，#22】訂單已取消或不能付款，卻收到付款：{}", summary(params));
+			// 錢已經收了，付款照實記成 PAID，但不恢復訂單（庫存可能已經賣給別人）。
+			// 後台從 GET /admin/payments/needing-refund 看到要退哪幾筆（#22）
+			case ALREADY_PAID, NOT_PAYABLE -> {
+				log.error("【需要退款，#22】訂單{}，卻又收到付款：{}",
+						(result == MarkPaidResult.ALREADY_PAID) ? "已經付過款" : "已取消或不能付款", summary(params));
+				this.audit.record(AuditLogger.SYSTEM, "PAYMENT_NEEDS_REFUND", "PAYMENT", payment.getMerchantTradeNo(),
+						null, Map.of("orderId", payment.getOrderId(), "amount", payment.getAmount(), "result", result));
+			}
 		}
 		return NotifyReply.ok();
 	}

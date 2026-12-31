@@ -230,7 +230,10 @@ sequenceDiagram
 | `ServerReplyURL` | 物流狀態通知網址：`/ecpay/logistics/notify` |
 | `IsCollection` | `N`（我們已在線上付款） |
 
-- 回應是字串：成功 `1|key=value&...`，失敗 `0|錯誤訊息`。要存 `AllPayLogisticsID`（→ `shipments.logistics_id`）和 `CVSPaymentNo`（寄貨編號 → `shipments.tracking_no`）。
+- 程式在 `EcpayLogisticsClient`、`ShipmentService`（#76）。要設 `ECPAY_LOGISTICS_HASH_KEY`、`HASH_IV` 和寄件人 `ECPAY_LOGISTICS_SENDER_NAME`、`SENDER_PHONE`。
+- `MerchantTradeNo` 用訂單編號。重複時綠界回「廠商訂單編號重覆」，程式改用查詢 API 拿回原本那張；建單失敗的編號可以再用（2026-12-31 實測）。
+- ⚠️ 測試特店 2000933 是**公開共用**帳號，非正式環境一律送假的收件人姓名、電話。
+- 回應是字串：成功 `1|key=value&...`（值沒有 URL encode，有 CheckMacValue），失敗 `錯誤代碼|錯誤訊息`（代碼可能是 0）。查詢不到訂單是 HTTP 500 `0|找不到訂單`。要存 `AllPayLogisticsID`（→ `shipments.logistics_id`）和 `CVSPaymentNo`（寄貨編號 → `shipments.tracking_no`）。
   7-ELEVEN C2C 另有 `CVSValidationNo`，寄件代碼 = `CVSPaymentNo` + `CVSValidationNo`。
 - 綠界帳戶餘額不足時無法建單。
 - 取貨不付款時超商**會核對取件人姓名**，所以收件人要填證件上的名字。

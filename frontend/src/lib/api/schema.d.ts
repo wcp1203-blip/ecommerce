@@ -323,6 +323,9 @@ export interface paths {
          *     逾時後不能再付款；再過 15 分鐘寬限時間仍未付款，會自動取消並回補庫存（#21）。
          *     購物車有任何品項庫存不足、已下架或停用時整張訂單不成立，`items` 一次列出所有有問題的品項。
          *     接著呼叫 `createPaymentForm` 導去綠界付款。
+         *
+         *     防止惡意占庫存（#137）：同一個帳號 10 分鐘最多 10 次、同一個 IP 10 分鐘最多 60 次，成功或失敗都算
+         *     （格式錯誤的 400 不算），超過回 429。
          */
         post: operations["createOrder"];
         delete?: never;
@@ -645,7 +648,11 @@ export interface paths {
         /**
          * 建立綠界物流單（出貨）
          * @description 只有 `PAID` 訂單可以出貨。後端呼叫綠界物流 API 建單，取得 `logisticsId`、`trackingNo`，
-         *     出貨紀錄狀態變 `CREATED`。之後的物流狀態由綠界回呼更新（#24）。
+         *     出貨紀錄狀態變 `CREATED`，訂單仍是 `PAID`；包裹送到物流中心後，綠界通知才會把訂單改成 `SHIPPED`。
+         *
+         *     - 拿 `trackingNo` 到超商機台印單寄件。7-ELEVEN 是「交貨便代碼」，已經包含驗證碼。
+         *     - 回 502 時可以直接再按一次，不會重複建單。
+         *     - 已經建過、或客人有進行中的退貨申請 → 409。
          */
         post: operations["adminCreateShipment"];
         delete?: never;
@@ -745,6 +752,30 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/admin/payments/needing-refund": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * 需要人工退款的付款
+         * @description 收了錢但訂單不成立的付款（#22），先收到的在前：
+         *     - 訂單已取消（會員取消、逾時）之後才收到付款。訂單**不會**自動恢復，庫存可能已經賣給別人
+         *     - 同一張訂單付了兩次，多付的那一筆
+         *
+         *     退款後（#29）就不會再出現。
+         */
+        get: operations["adminListPaymentsNeedingRefund"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/ecpay/payment/notify": {
         parameters: {
             query?: never;
@@ -765,9 +796,11 @@ export interface paths {
          *        只記錄，**不改付款和訂單狀態**，回 `1|OK`。
          *     4. **`RtnCode≠1`** → 付款失敗或待確認（例如 `10300066`）。`payments.status` 設 `FAILED`，
          *        **不改訂單狀態、不出貨**，回 `1|OK`。使用者可以重新付款（新的 `MerchantTradeNo`）。
+         *        待確認的付款之後可能成功：同一筆 `FAILED` 再收到 `RtnCode=1` 時，照步驟 5～8 處理（#22）。
          *     5. `TradeAmt` 必須等於 `payments.amount`（#19）。不符 → 不標記已付款，記錄並告警、人工處理，回 `1|OK`。
          *     6. 這筆付款已經是 `PAID`（重複通知）→ 不再處理，直接回 `1|OK`。`payments.trade_no` 的 UNIQUE 限制是最後一道防線。
-         *     7. 訂單已取消卻收到付款 → 走 #22 的流程（不自動恢復訂單）。
+         *     7. 訂單已取消卻收到付款，或同一張訂單重複付款 → 付款記 `PAID`、訂單不變、寫稽核紀錄，回 `1|OK`。
+         *        後台用 `adminListPaymentsNeedingRefund` 看要退哪幾筆（#22）。
          *     8. 以上都通過 → 呼叫訂單狀態功能標記已付款（#69），存 `TradeNo`、`PaymentDate`、`PaymentType` 和通知原文，回 `1|OK`。
          *
          *     步驟 3～8 要在**同一個 transaction** 裡完成。
@@ -845,7 +878,9 @@ export interface paths {
          *        表上沒有的代碼 → 只記錄，不改狀態，回 `1|OK`。
          *     4. **狀態只能往前走**（`SHIPPED` → `ARRIVED` → `PICKED_UP`／`RETURNED`）。
          *        重複或比較舊的通知（例如已取貨後才收到到店）→ 只記錄，不改狀態。
-         *     5. 回 `1|OK`。
+         *     5. 訂單狀態跟著改：`PAID` 收到任何一個上面的狀態 → `SHIPPED`；`PICKED_UP` → `COMPLETED`。
+         *        `RETURNED` 不改訂單，要人工處理。
+         *     6. 回 `1|OK`。
          *
          *     綠界沒收到 `1|OK` 會重送，三次後改隔天，持續三天。
          *     **測試環境不會送物流狀態通知**，只能用自己組的假通知測試。
@@ -891,7 +926,7 @@ export interface components {
             /**
              * @description 機器判斷用的錯誤代碼。各 API 的代碼寫在該 API 的錯誤回應說明裡，另外所有 API 都可能回：
              *     - `INTERNAL_ERROR`（500）：伺服器沒有預期到的錯誤，`detail` 不含內部細節
-             *     - `RATE_LIMITED`（429）：太多次請求，看 `Retry-After` header（目前只有登入、註冊，之後會加到建立訂單）
+             *     - `RATE_LIMITED`（429）：太多次請求，看 `Retry-After` header（登入、註冊、建立訂單）
              *     - 其他框架層錯誤用 HTTP 狀態名稱，例如 `METHOD_NOT_ALLOWED`（405）、`UNSUPPORTED_MEDIA_TYPE`（415）
              * @example OUT_OF_STOCK
              */
@@ -1178,6 +1213,28 @@ export interface components {
         };
         ReturnRequestPage: {
             content: components["schemas"]["ReturnRequest"][];
+            page: components["schemas"]["PageMetadata"];
+        };
+        /**
+         * @description - `ORDER_CANCELLED`：訂單已取消之後才收到付款
+         *     - `DUPLICATE_PAYMENT`：同一張訂單重複付款，這是多付的那一筆
+         * @enum {string}
+         */
+        RefundReason: "ORDER_CANCELLED" | "DUPLICATE_PAYMENT";
+        PaymentNeedingRefund: {
+            orderNo: string;
+            /** @description 我們送給綠界的編號 */
+            merchantTradeNo: string;
+            /** @description 綠界交易編號，在綠界後台用這個找 */
+            tradeNo: string | null;
+            /** @description 要退的金額（新台幣） */
+            amount: number;
+            /** Format: date-time */
+            paidAt: string;
+            reason: components["schemas"]["RefundReason"];
+        };
+        PaymentNeedingRefundPage: {
+            content: components["schemas"]["PaymentNeedingRefund"][];
             page: components["schemas"]["PageMetadata"];
         };
         /**
@@ -1930,6 +1987,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
+            429: components["responses"]["RateLimited"];
         };
     };
     getMyOrder: {
@@ -2612,6 +2670,34 @@ export interface operations {
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
             409: components["responses"]["InvalidOrderState"];
+        };
+    };
+    adminListPaymentsNeedingRefund: {
+        parameters: {
+            query?: {
+                /** @description 頁碼，從 0 開始 */
+                page?: components["parameters"]["Page"];
+                /** @description 每頁筆數 */
+                size?: components["parameters"]["Size"];
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 需要退款的付款 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PaymentNeedingRefundPage"];
+                };
+            };
+            400: components["responses"]["ValidationError"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
         };
     };
     ecpayPaymentNotify: {

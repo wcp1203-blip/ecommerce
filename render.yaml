@@ -45,6 +45,11 @@ services:
         sync: false
       - key: ECPAY_LOGISTICS_HASH_IV
         sync: false
+      # 寄件人真實姓名（中文 2–5 字，不能填公司名）和手機（#76）。staging 填假的就好，例如「測試寄件」、0912345678
+      - key: ECPAY_LOGISTICS_SENDER_NAME
+        sync: false
+      - key: ECPAY_LOGISTICS_SENDER_PHONE
+        sync: false
       - key: ECPAY_INVOICE_MERCHANT_ID
         sync: false
       - key: ECPAY_INVOICE_HASH_KEY

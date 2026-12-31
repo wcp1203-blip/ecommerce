@@ -43,6 +43,11 @@ public record EcpayProperties(boolean production, URI frontendUrl, Logistics log
 				: "https://payment-stage.ecpay.com.tw/Cashier/AioCheckOut/V5");
 	}
 
+	/** 物流：建立、查詢物流單的網址，後面接 API 路徑（例如 Express/Create） */
+	public URI logisticsUrl() {
+		return URI.create(production ? "https://logistics.ecpay.com.tw/" : "https://logistics-stage.ecpay.com.tw/");
+	}
+
 	/** 物流：超商電子地圖網址 */
 	public URI cvsMapUrl() {
 		return URI.create(production ? "https://logistics.ecpay.com.tw/Express/map"
@@ -67,8 +72,33 @@ public record EcpayProperties(boolean production, URI frontendUrl, Logistics log
 
 	/**
 	 * @param merchantId 物流特店編號。C2C 測試是 2000933，不是 B2C 的 2000132（#149）
+	 * @param hashKey HashKey，和金流、發票是不同組（#72）。不放預設值；選門市的地圖用不到，建立物流單、收物流通知才要
+	 * @param hashIv HashIV
+	 * @param senderName 寄件人真實姓名（中文 2～5 字）：包裹未取退回時要帶身分證領回，不能填公司名
+	 * @param senderPhone 寄件人手機，09 開頭 10 碼
 	 */
-	public record Logistics(String merchantId) {
+	public record Logistics(String merchantId, String hashKey, String hashIv, String senderName, String senderPhone) {
+
+		/** 能不能驗證綠界的物流通知 */
+		public boolean keysConfigured() {
+			return hasText(hashKey) && hasText(hashIv);
+		}
+
+		/** 能不能建立物流單 */
+		public boolean configured() {
+			return keysConfigured() && hasText(senderName) && hasText(senderPhone);
+		}
+
+		/** 不印出金鑰和寄件人個資 */
+		@Override
+		public String toString() {
+			return "Logistics[merchantId=" + merchantId + ", configured=" + configured() + "]";
+		}
+
+		private static boolean hasText(String value) {
+			return value != null && !value.isBlank();
+		}
+
 	}
 
 	/**
