@@ -299,6 +299,9 @@ export interface paths {
          *     逾時後不能再付款；再過 15 分鐘寬限時間仍未付款，會自動取消並回補庫存（#21）。
          *     購物車有任何品項庫存不足、已下架或停用時整張訂單不成立，`items` 一次列出所有有問題的品項。
          *     接著呼叫 `createPaymentForm` 導去綠界付款。
+         *
+         *     防止惡意占庫存（#137）：同一個帳號 10 分鐘最多 10 次、同一個 IP 10 分鐘最多 60 次，成功或失敗都算
+         *     （格式錯誤的 400 不算），超過回 429。
          */
         post: operations["createOrder"];
         delete?: never;
@@ -867,7 +870,7 @@ export interface components {
             /**
              * @description 機器判斷用的錯誤代碼。各 API 的代碼寫在該 API 的錯誤回應說明裡，另外所有 API 都可能回：
              *     - `INTERNAL_ERROR`（500）：伺服器沒有預期到的錯誤，`detail` 不含內部細節
-             *     - `RATE_LIMITED`（429）：太多次請求，看 `Retry-After` header（目前只有登入、註冊，之後會加到建立訂單）
+             *     - `RATE_LIMITED`（429）：太多次請求，看 `Retry-After` header（登入、註冊、建立訂單）
              *     - 其他框架層錯誤用 HTTP 狀態名稱，例如 `METHOD_NOT_ALLOWED`（405）、`UNSUPPORTED_MEDIA_TYPE`（415）
              * @example OUT_OF_STOCK
              */
@@ -1860,6 +1863,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
+            429: components["responses"]["RateLimited"];
         };
     };
     getMyOrder: {
