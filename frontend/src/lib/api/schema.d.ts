@@ -624,7 +624,11 @@ export interface paths {
         /**
          * 建立綠界物流單（出貨）
          * @description 只有 `PAID` 訂單可以出貨。後端呼叫綠界物流 API 建單，取得 `logisticsId`、`trackingNo`，
-         *     出貨紀錄狀態變 `CREATED`。之後的物流狀態由綠界回呼更新（#24）。
+         *     出貨紀錄狀態變 `CREATED`，訂單仍是 `PAID`；包裹送到物流中心後，綠界通知才會把訂單改成 `SHIPPED`。
+         *
+         *     - 拿 `trackingNo` 到超商機台印單寄件。7-ELEVEN 是「交貨便代碼」，已經包含驗證碼。
+         *     - 回 502 時可以直接再按一次，不會重複建單。
+         *     - 已經建過、或客人有進行中的退貨申請 → 409。
          */
         post: operations["adminCreateShipment"];
         delete?: never;
@@ -850,7 +854,9 @@ export interface paths {
          *        表上沒有的代碼 → 只記錄，不改狀態，回 `1|OK`。
          *     4. **狀態只能往前走**（`SHIPPED` → `ARRIVED` → `PICKED_UP`／`RETURNED`）。
          *        重複或比較舊的通知（例如已取貨後才收到到店）→ 只記錄，不改狀態。
-         *     5. 回 `1|OK`。
+         *     5. 訂單狀態跟著改：`PAID` 收到任何一個上面的狀態 → `SHIPPED`；`PICKED_UP` → `COMPLETED`。
+         *        `RETURNED` 不改訂單，要人工處理。
+         *     6. 回 `1|OK`。
          *
          *     綠界沒收到 `1|OK` 會重送，三次後改隔天，持續三天。
          *     **測試環境不會送物流狀態通知**，只能用自己組的假通知測試。
