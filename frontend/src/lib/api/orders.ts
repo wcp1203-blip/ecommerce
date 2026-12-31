@@ -6,6 +6,8 @@ export type OrderStatus = components["schemas"]["OrderStatus"];
 export type OrderPage = components["schemas"]["OrderPage"];
 export type CreateOrderRequest = components["schemas"]["CreateOrderRequest"];
 export type ShippingMethod = components["schemas"]["ShippingMethod"];
+export type InvoiceInput = components["schemas"]["InvoiceInput"];
+export type InvoiceCheck = components["schemas"]["InvoiceCheck"];
 export type EcpayForm = components["schemas"]["EcpayForm"];
 
 /**
@@ -16,6 +18,15 @@ export type EcpayForm = components["schemas"]["EcpayForm"];
  */
 export function createOrder(body: CreateOrderRequest, client = api): Promise<Order> {
   return unwrap(client.POST("/orders", { body }));
+}
+
+/**
+ * 檢查手機條碼、捐贈碼是否存在（POST /invoices/check）。`valid: false` 請客人改號碼；捐贈碼會回受贈單位名稱。
+ *
+ * 錯誤：ECPAY_ERROR（綠界連不上，讓客人繼續結帳，不要擋）、RATE_LIMITED、VALIDATION_FAILED（格式不對）
+ */
+export function checkInvoice(body: InvoiceInput, client = api): Promise<InvoiceCheck> {
+  return unwrap(client.POST("/invoices/check", { body }));
 }
 
 /** 我的訂單（GET /orders），新的在前 */

@@ -7,7 +7,7 @@ import jakarta.validation.constraints.NotNull;
  * 建立訂單時的發票選項（openapi.yaml 的 InvoiceInput，#147）。不帶的話是綠界會員載具。
  *
  * <p>
- * 這裡只檢查格式。手機條碼、捐贈碼是否真的存在，要呼叫綠界的 CheckBarcode、CheckLoveCode（張，#147），還沒做。
+ * 這裡只檢查格式。手機條碼、捐贈碼是否真的存在，由結帳頁呼叫 {@code POST /invoices/check}（{@link InvoiceController}）。
  *
  * @param type 發票開法
  * @param carrierNum 手機條碼或自然人憑證號碼（只有 MOBILE_BARCODE、CITIZEN_CERT 要填）

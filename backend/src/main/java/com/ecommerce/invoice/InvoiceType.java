@@ -13,16 +13,19 @@ public enum InvoiceType {
 	CITIZEN_CERT,
 	/** 捐贈：捐贈碼 3–7 位數字。Donation = 1，不能有統編、載具 */
 	DONATION,
-	/** 公司（打統一編號 8 碼）。不能捐贈、沒有載具 */
+	/**
+	 * 公司（打統一編號 8 碼）。不能捐贈。CarrierType = 1：綠界規定有統編時要選載具或印紙本（RtnCode 5000028），
+	 * 印紙本還要收公司抬頭和地址，所以存在綠界會員載具
+	 */
 	COMPANY;
 
-	/** 綠界的 CarrierType；捐贈和統編沒有載具（null） */
+	/** 綠界的 CarrierType；捐贈沒有載具（null） */
 	public String ecpayCarrierType() {
 		return switch (this) {
-			case MEMBER_CARRIER -> "1";
+			case MEMBER_CARRIER, COMPANY -> "1";
 			case CITIZEN_CERT -> "2";
 			case MOBILE_BARCODE -> "3";
-			case DONATION, COMPANY -> null;
+			case DONATION -> null;
 		};
 	}
 

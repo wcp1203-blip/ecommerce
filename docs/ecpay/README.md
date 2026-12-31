@@ -37,7 +37,7 @@
 |---|---|---|
 | 金流 | CheckMacValue，**SHA256** | `CheckMacValue(..., Algorithm.SHA256)`（#61，PR #133） |
 | 物流 | CheckMacValue，**MD5** | `CheckMacValue(..., Algorithm.MD5)`（同上） |
-| 發票 | 請求是 JSON，`Data` 用 **AES-128-CBC** 加密 | 還沒做，實作 #25 時新增 |
+| 發票 | 請求是 JSON，`Data` 用 **AES-128-CBC** 加密 | `EcpayAes`、`EcpayInvoiceClient` |
 
 CheckMacValue 的步驟（[金流](https://developers.ecpay.com.tw/2902/)、[物流](https://developers.ecpay.com.tw/7424/)）已寫進 `CheckMacValue.java`，並用官方範例驗證過。
 
@@ -273,11 +273,22 @@ sequenceDiagram
 - `Content-Type: application/json`，`Timestamp` 是 Unix 秒，**10 分鐘內有效**。
 - `Data` = 把業務 JSON 做 **URL encode** → **AES-128-CBC、PKCS7 padding**（key = HashKey、IV = HashIV）→ Base64。
 - 回應的 `TransCode=1` 只代表**收到**；要解密 `Data` 看 `RtnCode=1` 才是**成功**。
-- URL encode 的細節（大小寫、空白編成 `+` 還是 `%20`）文件沒講清楚，實作時要用[官方加密範例](https://developers.ecpay.com.tw/7958/)當測試向量，和 `CheckMacValueTests` 一樣先寫測試。
+- 程式在 `EcpayInvoiceClient`、`EcpayAes`（#147），用[官方加密範例](https://developers.ecpay.com.tw/7958/)當測試向量。URL encode 大寫、小寫綠界都收，空白編成 `+` 可以。
+- 金鑰是 `ECPAY_INVOICE_MERCHANT_ID`、`ECPAY_INVOICE_HASH_KEY`、`ECPAY_INVOICE_HASH_IV`。本機測試用官方加密範例頁面公開的 2000132 那組。
+
+### 檢查手機條碼、捐贈碼（CheckBarcode、CheckLoveCode）
+
+- 結帳頁呼叫 `POST /invoices/check`，內容和建立訂單的 `invoice` 一樣。同一個帳號 10 分鐘最多 20 次。
+- 綠界失敗時回 502，前端**讓客人繼續結帳**，不要擋。
+- ⚠️ 測試環境不管填什麼都回「存在」（2026-12-31 試過 `/ZZZZZZZ`、`9999999`），「不存在」的畫面要自己模擬。
 
 ### 開立發票（/B2CInvoice/Issue）
 
-付款成功後由後端開立（#25）。主要欄位：
+付款成功後由後端排程開立（`InvoiceIssuer`，#25），大約一分鐘內開好；失敗會自動重試，被綠界拒絕的寫 error log 並拉長間隔（最長 6 小時）。
+
+⚠️ 測試環境的 2000132 是**公開共用**帳號，別人也查得到，所以非正式環境一律送 `test@example.com`，不送客人的 Email。
+
+主要欄位：
 
 | 欄位 | 規則 | 建議 |
 |---|---|---|
@@ -285,15 +296,16 @@ sequenceDiagram
 | `CustomerEmail` | 和 `CustomerPhone` 至少一個 | 訂單的 email |
 | `Print` | `0` 不印、`1` 要印（綠界不代印代寄） | `0` |
 | `Donation` | `1` 捐贈，要填 `LoveCode`，不能印、不能有統編 | 使用者選 |
-| `CarrierType` | 空 = 無載具、`1` 綠界會員載具、`2` 自然人憑證、`3` 手機條碼 | 預設 `1`；手機條碼先用 CheckBarcode 驗 |
-| `CustomerIdentifier` | 統一編號 8 碼，有統編時不能捐贈 | 使用者選填 |
+| `CarrierType` | 空 = 無載具、`1` 綠界會員載具、`2` 自然人憑證、`3` 手機條碼 | 預設 `1`；手機條碼先用 CheckBarcode 驗；**有統編時一定要有載具或印紙本**，我們用 `1` |
+| `CustomerIdentifier` | 統一編號 8 碼，有統編時不能捐贈。無載具又不印會被拒絕（`5000028`，2026-12-31 在測試環境確認）；印紙本要另收抬頭和地址 | 使用者選填 |
 | `TaxType` | `1` 應稅 | `1` |
 | `SalesAmount` | 含稅整數，**= 所有 `ItemAmount` 加總** | `orders.total`（含運費要列成一個品項） |
 | `Items[]` | `ItemName`、`ItemCount`、`ItemWord`（單位）、`ItemPrice`、`ItemAmount` | 從 `order_items` 帶，**加一項運費** |
 | `InvType` | `07` 一般稅額 | `07` |
 
 - 回應：`InvoiceNo`（10 碼）、`InvoiceDate`、`RandomNumber`（4 碼隨機碼）。
-- ⚠️ **重送不保證冪等**：文件沒說重複 `RelateNumber` 會回什麼。開立逾時或結果不明時，**先用 GetIssue 以 `RelateNumber` 查**，沒有才重開。
+- **不會重複開**：`RelateNumber` 重複時綠界回 `5070357`（大小寫不同也算），這時用 GetIssue 查回原本那張。2026-12-31 在測試環境確認。
+- 查不到發票時 GetIssue 回 `2`；字軌用完回 `5070350`（測試帳號是共用的，偶爾會發生）。**正式上線前要在綠界後台設定字軌，每兩個月一期。**
 - 發票通知信可以由綠界後台設定自動寄送，就不用自己寫 InvoiceNotify。
 
 ### 作廢與折讓（退貨時，#31）
@@ -317,7 +329,7 @@ sequenceDiagram
 
 | 項目 | Issue | 負責 |
 |---|---|---|
-| ~~物流用 B2C 還是 C2C~~ → **已決定 C2C**；單筆超過 **20,000 元**怎麼辦還沒決定 | #149 | shy＋張 |
+| ~~物流用 B2C 還是 C2C~~ → **已決定 C2C**；商品金額超過 **20,000 元**在結帳時擋下（`ORDER_TOO_LARGE`） | #149 | shy＋張 |
 | `CvsStore` 的門市名稱、地址改選填（綠界沒保證一定回傳；原本寫 7-ELEVEN 不回傳是誤讀，見 #144） | #144 | 甫 |
 | openapi.yaml 補上綠界回呼的驗證規則：`cvs-map-reply` **沒有簽章**、付款通知要判斷 `SimulatePaid` | #145 | 張 |
 | 收件人姓名 **4～10 字元（中文 2～5 字）**、手機 **09 開頭 10 碼** | #146 | 甫＋shy |

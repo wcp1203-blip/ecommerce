@@ -364,6 +364,38 @@ paths:
                 type: array
                 items: { $ref: '#/components/schemas/ShippingOption' }
 
+  /invoices/check:
+    post:
+      tags: [Checkout]
+      operationId: checkInvoice
+      summary: 檢查手機條碼、捐贈碼是否存在
+      description: |
+        結帳頁用，內容和建立訂單的 `invoice` 一樣（#147）。`MOBILE_BARCODE`、`DONATION` 會問綠界，其他開法格式對就回 `valid: true`。
+
+        - `valid: false`：請客人改號碼。
+        - 502 `ECPAY_ERROR`（綠界連不上或沒設定金鑰）：**讓客人繼續結帳**，不要擋。建立訂單時不會再查一次。
+        - 同一個帳號 10 分鐘最多問綠界 20 次，超過回 429。填完再查，不要每打一個字就查。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/InvoiceInput' }
+      responses:
+        '200':
+          description: 檢查結果
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/InvoiceCheck' }
+        '400': { $ref: '#/components/responses/ValidationError' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '502':
+          description: 綠界發票 API 失敗或沒設定金鑰（`code` = `ECPAY_ERROR`）
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
+
   /logistics/cvs-map:
     post:
       tags: [Checkout]
@@ -1617,19 +1649,25 @@ components:
         - `MOBILE_BARCODE`：手機條碼，`carrierNum` 是「/」開頭共 8 碼（大寫英數或 `.+-`）
         - `CITIZEN_CERT`：自然人憑證，`carrierNum` 是 2 個大寫英文 + 14 個數字
         - `DONATION`：捐贈，`loveCode` 是 3–7 位數字
-        - `COMPANY`：打統一編號，`taxId` 是 8 位數字（會檢查檢查碼）。不能捐贈、沒有載具
+        - `COMPANY`：打統一編號，`taxId` 是 8 位數字（會檢查檢查碼）。不能捐贈。發票存在綠界會員載具，用 Email 查詢
       enum: [MEMBER_CARRIER, MOBILE_BARCODE, CITIZEN_CERT, DONATION, COMPANY]
     InvoiceInput:
       type: object
       description: |
         只填選到的那一種需要的欄位，多填或格式不對回 400（`errors[0].field` = `invoice.valid`）。
-        目前只檢查格式；手機條碼、捐贈碼是否真的存在要等綠界驗證 API（張，#147）。
+        建立訂單只檢查格式；手機條碼、捐贈碼是否真的存在，結帳頁先呼叫 `POST /invoices/check`。
       required: [type]
       properties:
         type: { $ref: '#/components/schemas/InvoiceType' }
         carrierNum: { type: [string, 'null'], examples: [/ABC1234] }
         loveCode: { type: [string, 'null'], examples: ['168001'] }
         taxId: { type: [string, 'null'], examples: ['04595257'] }
+    InvoiceCheck:
+      type: object
+      required: [valid, organName]
+      properties:
+        valid: { type: boolean, description: '`false` 代表綠界查不到這個手機條碼或捐贈碼' }
+        organName: { type: [string, 'null'], description: 受贈單位名稱，只有捐贈碼存在時才有, examples: [某某基金會] }
     OrderInvoice:
       type: object
       required: [type, status]

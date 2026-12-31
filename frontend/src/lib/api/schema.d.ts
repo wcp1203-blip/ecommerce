@@ -253,6 +253,30 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/invoices/check": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 檢查手機條碼、捐贈碼是否存在
+         * @description 結帳頁用，內容和建立訂單的 `invoice` 一樣（#147）。`MOBILE_BARCODE`、`DONATION` 會問綠界，其他開法格式對就回 `valid: true`。
+         *
+         *     - `valid: false`：請客人改號碼。
+         *     - 502 `ECPAY_ERROR`（綠界連不上或沒設定金鑰）：**讓客人繼續結帳**，不要擋。建立訂單時不會再查一次。
+         *     - 同一個帳號 10 分鐘最多問綠界 20 次，超過回 429。填完再查，不要每打一個字就查。
+         */
+        post: operations["checkInvoice"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/logistics/cvs-map": {
         parameters: {
             query?: never;
@@ -1120,13 +1144,13 @@ export interface components {
          *     - `MOBILE_BARCODE`：手機條碼，`carrierNum` 是「/」開頭共 8 碼（大寫英數或 `.+-`）
          *     - `CITIZEN_CERT`：自然人憑證，`carrierNum` 是 2 個大寫英文 + 14 個數字
          *     - `DONATION`：捐贈，`loveCode` 是 3–7 位數字
-         *     - `COMPANY`：打統一編號，`taxId` 是 8 位數字（會檢查檢查碼）。不能捐贈、沒有載具
+         *     - `COMPANY`：打統一編號，`taxId` 是 8 位數字（會檢查檢查碼）。不能捐贈。發票存在綠界會員載具，用 Email 查詢
          * @enum {string}
          */
         InvoiceType: "MEMBER_CARRIER" | "MOBILE_BARCODE" | "CITIZEN_CERT" | "DONATION" | "COMPANY";
         /**
          * @description 只填選到的那一種需要的欄位，多填或格式不對回 400（`errors[0].field` = `invoice.valid`）。
-         *     目前只檢查格式；手機條碼、捐贈碼是否真的存在要等綠界驗證 API（張，#147）。
+         *     建立訂單只檢查格式；手機條碼、捐贈碼是否真的存在，結帳頁先呼叫 `POST /invoices/check`。
          */
         InvoiceInput: {
             type: components["schemas"]["InvoiceType"];
@@ -1136,6 +1160,15 @@ export interface components {
             loveCode?: string | null;
             /** @example 04595257 */
             taxId?: string | null;
+        };
+        InvoiceCheck: {
+            /** @description `false` 代表綠界查不到這個手機條碼或捐贈碼 */
+            valid: boolean;
+            /**
+             * @description 受贈單位名稱，只有捐贈碼存在時才有
+             * @example 某某基金會
+             */
+            organName: string | null;
         };
         OrderInvoice: {
             type: components["schemas"]["InvoiceType"];
@@ -1817,6 +1850,43 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ShippingOption"][];
+                };
+            };
+        };
+    };
+    checkInvoice: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["InvoiceInput"];
+            };
+        };
+        responses: {
+            /** @description 檢查結果 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InvoiceCheck"];
+                };
+            };
+            400: components["responses"]["ValidationError"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            429: components["responses"]["RateLimited"];
+            /** @description 綠界發票 API 失敗或沒設定金鑰（`code` = `ECPAY_ERROR`） */
+            502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
                 };
             };
         };

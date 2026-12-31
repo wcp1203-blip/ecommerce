@@ -107,7 +107,7 @@ class InvoiceAndAuditTests {
 				.containsEntry("love_code", "168001")
 				.containsEntry("carrier_type", null);
 			Map<String, Object> company = invoiceRow(orderWithInvoice("{\"type\": \"COMPANY\", \"taxId\": \"04595257\"}"));
-			assertThat(company).containsEntry("customer_identifier", "04595257").containsEntry("carrier_type", null);
+			assertThat(company).containsEntry("customer_identifier", "04595257").containsEntry("carrier_type", "1");
 		}
 
 		@ParameterizedTest

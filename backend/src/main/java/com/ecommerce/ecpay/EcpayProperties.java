@@ -12,9 +12,11 @@ import org.springframework.boot.context.properties.ConfigurationProperties;
  * 一定要從設定讀，不可以用請求的 Host、Origin header 組（可以偽造）
  * @param logistics 物流（C2C 店到店）
  * @param payment 金流（全方位金流 AIO）；沒設定金鑰時付款功能停用，其他功能照常（本機開發不一定有金鑰）
+ * @param invoice 電子發票（B2C）；沒設定金鑰時發票功能停用
  */
 @ConfigurationProperties("app.ecpay")
-public record EcpayProperties(boolean production, URI frontendUrl, Logistics logistics, Payment payment) {
+public record EcpayProperties(boolean production, URI frontendUrl, Logistics logistics, Payment payment,
+		Invoice invoice) {
 
 	public EcpayProperties {
 		if (frontendUrl == null || frontendUrl.getHost() == null
@@ -29,6 +31,9 @@ public record EcpayProperties(boolean production, URI frontendUrl, Logistics log
 		}
 		if (payment == null) {
 			payment = new Payment(null, null, null);
+		}
+		if (invoice == null) {
+			invoice = new Invoice(null, null, null);
 		}
 	}
 
@@ -47,6 +52,12 @@ public record EcpayProperties(boolean production, URI frontendUrl, Logistics log
 	public URI cvsMapUrl() {
 		return URI.create(production ? "https://logistics.ecpay.com.tw/Express/map"
 				: "https://logistics-stage.ecpay.com.tw/Express/map");
+	}
+
+	/** 電子發票：B2C 發票 API 的網址，後面接 API 名稱（例如 CheckBarcode） */
+	public URI invoiceUrl() {
+		return URI.create(production ? "https://einvoice.ecpay.com.tw/B2CInvoice/"
+				: "https://einvoice-stage.ecpay.com.tw/B2CInvoice/");
 	}
 
 	/**
@@ -111,10 +122,33 @@ public record EcpayProperties(boolean production, URI frontendUrl, Logistics log
 					+ ", hashIv=" + (notBlank(hashIv) ? "***" : "（未設定）") + "]";
 		}
 
-		private static boolean notBlank(String value) {
-			return value != null && !value.isBlank();
+	}
+
+	/**
+	 * 電子發票的特店編號與金鑰（環境變數 ECPAY_INVOICE_*，#72）。和金流、物流是不同組，一樣<b>不放預設值</b>、不進 git。
+	 *
+	 * @param merchantId 特店編號（測試環境是綠界公開的 2000132）
+	 * @param hashKey HashKey
+	 * @param hashIv HashIV
+	 */
+	public record Invoice(String merchantId, String hashKey, String hashIv) {
+
+		/** 三個都有設才算啟用 */
+		public boolean configured() {
+			return notBlank(merchantId) && notBlank(hashKey) && notBlank(hashIv);
 		}
 
+		/** 和 {@link Payment#toString} 一樣不印出金鑰 */
+		@Override
+		public String toString() {
+			return "Invoice[merchantId=" + merchantId + ", hashKey=" + (notBlank(hashKey) ? "***" : "（未設定）")
+					+ ", hashIv=" + (notBlank(hashIv) ? "***" : "（未設定）") + "]";
+		}
+
+	}
+
+	private static boolean notBlank(String value) {
+		return value != null && !value.isBlank();
 	}
 
 }
