@@ -53,7 +53,7 @@ class AuthorizationMatrixTests {
 	static final Set<String> PUBLIC = Set.of("POST /auth/register", "POST /auth/login", "POST /auth/logout",
 			"GET /products", "GET /products/ranking", "GET /products/{slug}", "GET /shipping-methods",
 			// 綠界呼叫的，靠 CheckMacValue 或只做轉址（#18、#24）
-			"POST /ecpay/payment/notify", "POST /ecpay/logistics/cvs-map-reply");
+			"POST /ecpay/payment/notify", "POST /ecpay/logistics/notify", "POST /ecpay/logistics/cvs-map-reply");
 
 	/**
 	 * 會員用訂單編號操作的 API → 有效的 body（沒有就是空字串）。新增這類 API 時要加進來，
