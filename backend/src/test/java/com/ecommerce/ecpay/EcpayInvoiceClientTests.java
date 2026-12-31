@@ -11,6 +11,7 @@ import java.nio.charset.StandardCharsets;
 import java.time.Clock;
 import java.time.Instant;
 import java.time.ZoneOffset;
+import java.util.List;
 import java.util.Map;
 
 import com.ecommerce.common.error.ApiException;
@@ -135,6 +136,50 @@ class EcpayInvoiceClientTests {
 		assertEcpayError(() -> client.mobileBarcodeExists("/ABC1234"));
 		server.stop(0);
 		assertEcpayError(() -> client.mobileBarcodeExists("/ABC1234"));
+	}
+
+	static final EcpayInvoiceClient.IssueRequest ORDER = new EcpayInvoiceClient.IssueRequest("EC1", "a@example.com",
+			"04595257", null, "1", null, 260, List.of(new EcpayInvoiceClient.Item("T 恤 XL", 2, "件", 100),
+					new EcpayInvoiceClient.Item("運費", 1, "式", 60)));
+
+	@Test
+	void 開立發票_送出的欄位和結果() {
+		reply("{\"RtnCode\":1,\"RtnMsg\":\"開立發票成功\",\"InvoiceNo\":\"UV11100012\","
+				+ "\"InvoiceDate\":\"2026/12/31 20:08:42\",\"RandomNumber\":\"0866\"}");
+		assertThat(client("2000132").issue(ORDER)).isEqualTo(
+				new EcpayInvoiceClient.IssuedInvoice("UV11100012", Instant.parse("2026-12-31T12:08:42Z"), "0866"));
+		assertThat(path).isEqualTo("/B2CInvoice/Issue");
+		JsonNode data = json.readTree(AES.decrypt(request.path("Data").asString()));
+		assertThat(data).isEqualTo(json.readTree("""
+				{"MerchantID": "2000132", "RelateNumber": "EC1", "CustomerIdentifier": "04595257",
+				 "CustomerEmail": "a@example.com", "Print": "0", "Donation": "0", "LoveCode": "", "CarrierType": "1",
+				 "CarrierNum": "", "TaxType": "1", "SalesAmount": 260, "InvType": "07", "vat": "1", "Items": [
+				  {"ItemSeq": 1, "ItemName": "T 恤 XL", "ItemCount": 2, "ItemWord": "件", "ItemPrice": 100, "ItemAmount": 200},
+				  {"ItemSeq": 2, "ItemName": "運費", "ItemCount": 1, "ItemWord": "式", "ItemPrice": 60, "ItemAmount": 60}]}
+				"""));
+	}
+
+	@Test
+	void 開立被拒絕_帶綠界的代碼_成功但沒有號碼也算失敗() {
+		reply("{\"RtnCode\":5070357,\"RtnMsg\":\"自訂編號重覆\"}");
+		assertThatThrownBy(() -> client("2000132").issue(ORDER)).isInstanceOfSatisfying(EcpayRejectedException.class,
+				ex -> assertThat(ex.getRtnCode()).isEqualTo(EcpayInvoiceClient.DUPLICATE_RELATE_NUMBER));
+		reply("{\"RtnCode\":1,\"InvoiceNo\":\"\",\"InvoiceDate\":\"2026-12-31 20:08:42\"}");
+		assertEcpayError(() -> client("2000132").issue(ORDER));
+		reply("{\"RtnCode\":1,\"InvoiceNo\":\"UV11100012\",\"InvoiceDate\":\"\"}");
+		assertEcpayError(() -> client("2000132").issue(ORDER));
+	}
+
+	@Test
+	void 用訂單編號查發票_作廢的不算有效() {
+		String found = "{\"RtnCode\":1,\"IIS_Number\":\"OQ33010605\",\"IIS_Create_Date\":\"2026-12-31 20:08:42\","
+				+ "\"IIS_Random_Number\":\"6113\",\"IIS_Sales_Amount\":100,\"IIS_Issue_Status\":\"1\",\"IIS_Invalid_Status\":\"0\"}";
+		reply(found);
+		assertThat(client("2000132").findByRelateNumber("EC1")).isEqualTo(new EcpayInvoiceClient.FoundInvoice(
+				new EcpayInvoiceClient.IssuedInvoice("OQ33010605", Instant.parse("2026-12-31T12:08:42Z"), "6113"), 100, true));
+		assertThat(path).isEqualTo("/B2CInvoice/GetIssue");
+		reply(found.replace("Invalid_Status\":\"0", "Invalid_Status\":\"1"));
+		assertThat(client("2000132").findByRelateNumber("EC1").valid()).isFalse();
 	}
 
 	@Test
