@@ -37,7 +37,7 @@
 |---|---|---|
 | 金流 | CheckMacValue，**SHA256** | `CheckMacValue(..., Algorithm.SHA256)`（#61，PR #133） |
 | 物流 | CheckMacValue，**MD5** | `CheckMacValue(..., Algorithm.MD5)`（同上） |
-| 發票 | 請求是 JSON，`Data` 用 **AES-128-CBC** 加密 | 還沒做，實作 #25 時新增 |
+| 發票 | 請求是 JSON，`Data` 用 **AES-128-CBC** 加密 | `EcpayAes`、`EcpayInvoiceClient` |
 
 CheckMacValue 的步驟（[金流](https://developers.ecpay.com.tw/2902/)、[物流](https://developers.ecpay.com.tw/7424/)）已寫進 `CheckMacValue.java`，並用官方範例驗證過。
 
@@ -281,7 +281,11 @@ sequenceDiagram
 
 ### 開立發票（/B2CInvoice/Issue）
 
-付款成功後由後端開立（#25）。主要欄位：
+付款成功後由後端排程開立（`InvoiceIssuer`，#25），大約一分鐘內開好；失敗會自動重試，被綠界拒絕的寫 error log 並拉長間隔（最長 6 小時）。
+
+⚠️ 測試環境的 2000132 是**公開共用**帳號，別人也查得到，所以非正式環境一律送 `test@example.com`，不送客人的 Email。
+
+主要欄位：
 
 | 欄位 | 規則 | 建議 |
 |---|---|---|
@@ -297,7 +301,8 @@ sequenceDiagram
 | `InvType` | `07` 一般稅額 | `07` |
 
 - 回應：`InvoiceNo`（10 碼）、`InvoiceDate`、`RandomNumber`（4 碼隨機碼）。
-- ⚠️ **重送不保證冪等**：文件沒說重複 `RelateNumber` 會回什麼。開立逾時或結果不明時，**先用 GetIssue 以 `RelateNumber` 查**，沒有才重開。
+- **不會重複開**：`RelateNumber` 重複時綠界回 `5070357`（大小寫不同也算），這時用 GetIssue 查回原本那張。2026-12-31 在測試環境確認。
+- 查不到發票時 GetIssue 回 `2`；字軌用完回 `5070350`（測試帳號是共用的，偶爾會發生）。**正式上線前要在綠界後台設定字軌，每兩個月一期。**
 - 發票通知信可以由綠界後台設定自動寄送，就不用自己寫 InvoiceNotify。
 
 ### 作廢與折讓（退貨時，#31）
