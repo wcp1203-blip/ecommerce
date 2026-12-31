@@ -190,6 +190,33 @@ paths:
               schema: { $ref: '#/components/schemas/ProductSummaryPage' }
         '400': { $ref: '#/components/responses/ValidationError' }
 
+  /products/ranking:
+    get:
+      tags: [Products]
+      operationId: getSalesRanking
+      summary: 熱門排行（近 7 天銷量）
+      description: |
+        近 7 天（台北時間，含今天）已付款訂單的商品件數排行，件數相同時商品 id 小的在前。
+        付款成功後才加分；之後取消或退款不會即時扣掉，最晚隔天重算時修正。
+        只回 `ACTIVE` 且有啟用中規格的商品，所以可能少於 `limit` 筆，沒人買時是空陣列。
+        `ranking` 是保留字，商品的 slug 不能用它。
+      security: []
+      parameters:
+        - name: limit
+          in: query
+          description: 最多幾筆
+          schema: { type: integer, minimum: 1, maximum: 20, default: 10 }
+      responses:
+        '200':
+          description: 排行，第一筆是第一名
+          content:
+            application/json:
+              schema:
+                type: array
+                maxItems: 20
+                items: { $ref: '#/components/schemas/ProductSummary' }
+        '400': { $ref: '#/components/responses/ValidationError' }
+
   /products/{slug}:
     get:
       tags: [Products]
@@ -401,6 +428,7 @@ paths:
             - `CART_EMPTY`：購物車是空的
             - `OUT_OF_STOCK`：有品項庫存不足（`items` 列出哪些）
             - `TOTAL_CHANGED`：價格或運費變了，和 `expectedTotal` 不符，請重新顯示結帳頁（`total` 是後端算出的新總額）
+            - `TOO_MANY_PENDING_ORDERS`：待付款訂單已達上限（`limit`，目前 3 筆，#137），付款或取消其中一筆後才能再下單
             - `ORDER_TOO_LARGE`：商品金額超過超商取貨上限（`limit`，目前 20,000 元，#149），請分成多筆訂單
           content:
             application/problem+json:
@@ -1294,7 +1322,7 @@ components:
           description: 後端算出的新總額（`TOTAL_CHANGED` 時）
         limit:
           type: integer
-          description: 商品金額上限（`ORDER_TOO_LARGE` 時）
+          description: 上限（`ORDER_TOO_LARGE` 時是商品金額，`TOO_MANY_PENDING_ORDERS` 時是待付款訂單筆數）
 
     PageMetadata:
       type: object
@@ -1504,11 +1532,15 @@ components:
           description: 小計達到這個金額免運，null = 沒有免運
     CvsStore:
       type: object
-      required: [id, name, address]
+      description: |
+        超商門市。綠界電子地圖不保證一定回傳門市名稱、地址（#144），所以只有 `id` 必填：
+        - 建立訂單時 `name`、`address` 可以不帶、帶 `null` 或空字串，後端都存成「沒有」
+        - 回應裡沒有時是 `null`，畫面改顯示「門市代號 xxxxxx」
+      required: [id]
       properties:
-        id: { type: string, description: 門市代號（綠界 `CVSStoreID`） }
-        name: { type: string }
-        address: { type: string }
+        id: { type: string, minLength: 1, maxLength: 20, description: 門市代號（綠界 `CVSStoreID`） }
+        name: { type: [string, 'null'], maxLength: 100 }
+        address: { type: [string, 'null'], maxLength: 200 }
     ShippingInput:
       type: object
       required: [method, store]

@@ -78,6 +78,14 @@ class OrderService {
 			throw new ApiException(ErrorCode.CART_EMPTY, "購物車是空的");
 		}
 
+		// 待付款訂單上限（#137）。購物車鎖住了，同一個人同時送出的下單請求會排隊，不會兩個都通過這個檢查
+		long pending = orders.countByUserIdAndStatus(userId, OrderStatus.PENDING_PAYMENT);
+		if (pending >= properties.maxPendingPerUser()) {
+			throw new ApiException(ErrorCode.TOO_MANY_PENDING_ORDERS,
+					"你有 " + pending + " 筆訂單還沒付款，請先付款或取消後再下單")
+				.with("limit", properties.maxPendingPerUser());
+		}
+
 		// 2. 先檢查一次：已下架、停用、庫存不夠的品項一次全部列出來，前端可以一起提示
 		List<Map<String, Object>> shortages = new ArrayList<>();
 		for (CheckoutLine line : lines) {

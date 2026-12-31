@@ -8,6 +8,7 @@ import java.util.Optional;
 import com.ecommerce.audit.AuditLogger;
 import com.ecommerce.payment.OrderPayments;
 
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
@@ -22,9 +23,12 @@ class OrderPaymentsImpl implements OrderPayments {
 
 	private final AuditLogger audit;
 
-	OrderPaymentsImpl(OrderRepository orders, AuditLogger audit) {
+	private final ApplicationEventPublisher events;
+
+	OrderPaymentsImpl(OrderRepository orders, AuditLogger audit, ApplicationEventPublisher events) {
 		this.orders = orders;
 		this.audit = audit;
+		this.events = events;
 	}
 
 	@Override
@@ -53,6 +57,8 @@ class OrderPaymentsImpl implements OrderPayments {
 			audit.record(AuditLogger.SYSTEM, "ORDER_PAID", "ORDER", orders.findOrderNo(orderId).orElseThrow(),
 					Map.of("status", OrderStatus.PENDING_PAYMENT),
 					Map.of("status", OrderStatus.PAID, "paidAt", paidAt.toString()));
+			// 監聽者用 @TransactionalEventListener(AFTER_COMMIT)：付款的 transaction 真的成功了才會收到
+			events.publishEvent(new OrderPaidEvent(orderId));
 			return MarkPaidResult.MARKED;
 		}
 		return orders.findStatus(orderId).filter(status -> status == OrderStatus.PAID).isPresent()

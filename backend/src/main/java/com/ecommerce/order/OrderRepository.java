@@ -100,6 +100,9 @@ interface OrderRepository extends JpaRepository<Order, Long> {
 			""")
 	List<PaymentInfo> findPayments(@Param("orderId") long orderId);
 
+	/** 這個會員有幾筆待付款訂單（包含已逾時、還在寬限時間內的：它們還占著庫存） */
+	long countByUserIdAndStatus(Long userId, OrderStatus status);
+
 	@Query("SELECT o.status FROM CustomerOrder o WHERE o.id = :id")
 	Optional<OrderStatus> findStatus(@Param("id") long id);
 

@@ -102,6 +102,29 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/products/ranking": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * 熱門排行（近 7 天銷量）
+         * @description 近 7 天（台北時間，含今天）已付款訂單的商品件數排行，件數相同時商品 id 小的在前。
+         *     付款成功後才加分；之後取消或退款不會即時扣掉，最晚隔天重算時修正。
+         *     只回 `ACTIVE` 且有啟用中規格的商品，所以可能少於 `limit` 筆，沒人買時是空陣列。
+         *     `ranking` 是保留字，商品的 slug 不能用它。
+         */
+        get: operations["getSalesRanking"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/products/{slug}": {
         parameters: {
             query?: never;
@@ -863,7 +886,7 @@ export interface components {
             }[];
             /** @description 後端算出的新總額（`TOTAL_CHANGED` 時） */
             total?: number;
-            /** @description 商品金額上限（`ORDER_TOO_LARGE` 時） */
+            /** @description 上限（`ORDER_TOO_LARGE` 時是商品金額，`TOO_MANY_PENDING_ORDERS` 時是待付款訂單筆數） */
             limit?: number;
         };
         PageMetadata: {
@@ -1021,11 +1044,16 @@ export interface components {
             /** @description 小計達到這個金額免運，null = 沒有免運 */
             freeShippingThreshold?: components["schemas"]["Money"] | null;
         };
+        /**
+         * @description 超商門市。綠界電子地圖不保證一定回傳門市名稱、地址（#144），所以只有 `id` 必填：
+         *     - 建立訂單時 `name`、`address` 可以不帶、帶 `null` 或空字串，後端都存成「沒有」
+         *     - 回應裡沒有時是 `null`，畫面改顯示「門市代號 xxxxxx」
+         */
         CvsStore: {
             /** @description 門市代號（綠界 `CVSStoreID`） */
             id: string;
-            name: string;
-            address: string;
+            name?: string | null;
+            address?: string | null;
         };
         ShippingInput: {
             method: components["schemas"]["ShippingMethod"];
@@ -1537,6 +1565,30 @@ export interface operations {
             400: components["responses"]["ValidationError"];
         };
     };
+    getSalesRanking: {
+        parameters: {
+            query?: {
+                /** @description 最多幾筆 */
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 排行，第一筆是第一名 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProductSummary"][];
+                };
+            };
+            400: components["responses"]["ValidationError"];
+        };
+    };
     getProduct: {
         parameters: {
             query?: never;
@@ -1797,6 +1849,7 @@ export interface operations {
              *     - `CART_EMPTY`：購物車是空的
              *     - `OUT_OF_STOCK`：有品項庫存不足（`items` 列出哪些）
              *     - `TOTAL_CHANGED`：價格或運費變了，和 `expectedTotal` 不符，請重新顯示結帳頁（`total` 是後端算出的新總額）
+             *     - `TOO_MANY_PENDING_ORDERS`：待付款訂單已達上限（`limit`，目前 3 筆，#137），付款或取消其中一筆後才能再下單
              *     - `ORDER_TOO_LARGE`：商品金額超過超商取貨上限（`limit`，目前 20,000 元，#149），請分成多筆訂單
              */
             409: {
