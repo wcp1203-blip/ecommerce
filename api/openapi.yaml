@@ -186,6 +186,33 @@ paths:
               schema: { $ref: '#/components/schemas/ProductSummaryPage' }
         '400': { $ref: '#/components/responses/ValidationError' }
 
+  /products/ranking:
+    get:
+      tags: [Products]
+      operationId: getSalesRanking
+      summary: 熱門排行（近 7 天銷量）
+      description: |
+        近 7 天（台北時間，含今天）已付款訂單的商品件數排行，件數相同時商品 id 小的在前。
+        付款成功後才加分；之後取消或退款不會即時扣掉，最晚隔天重算時修正。
+        只回 `ACTIVE` 且有啟用中規格的商品，所以可能少於 `limit` 筆，沒人買時是空陣列。
+        `ranking` 是保留字，商品的 slug 不能用它。
+      security: []
+      parameters:
+        - name: limit
+          in: query
+          description: 最多幾筆
+          schema: { type: integer, minimum: 1, maximum: 20, default: 10 }
+      responses:
+        '200':
+          description: 排行，第一筆是第一名
+          content:
+            application/json:
+              schema:
+                type: array
+                maxItems: 20
+                items: { $ref: '#/components/schemas/ProductSummary' }
+        '400': { $ref: '#/components/responses/ValidationError' }
+
   /products/{slug}:
     get:
       tags: [Products]

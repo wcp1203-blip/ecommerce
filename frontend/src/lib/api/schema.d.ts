@@ -102,6 +102,29 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/products/ranking": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * 熱門排行（近 7 天銷量）
+         * @description 近 7 天（台北時間，含今天）已付款訂單的商品件數排行，件數相同時商品 id 小的在前。
+         *     付款成功後才加分；之後取消或退款不會即時扣掉，最晚隔天重算時修正。
+         *     只回 `ACTIVE` 且有啟用中規格的商品，所以可能少於 `limit` 筆，沒人買時是空陣列。
+         *     `ranking` 是保留字，商品的 slug 不能用它。
+         */
+        get: operations["getSalesRanking"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/products/{slug}": {
         parameters: {
             query?: never;
@@ -1369,6 +1392,30 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ProductSummaryPage"];
+                };
+            };
+            400: components["responses"]["ValidationError"];
+        };
+    };
+    getSalesRanking: {
+        parameters: {
+            query?: {
+                /** @description 最多幾筆 */
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 排行，第一筆是第一名 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProductSummary"][];
                 };
             };
             400: components["responses"]["ValidationError"];
